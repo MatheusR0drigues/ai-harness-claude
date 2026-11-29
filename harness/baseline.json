@@ -2,7 +2,7 @@
   "files": {
     ".claude/settings.json": "f00647a032ceae700ba344182f8089656efee6683d9480fab67831e6ba1698cc",
     "harness/core.toml": "0db148d824c2c00d38ed51c2fb6ebe9da42a6202032297fe364b37a107a011b8",
-    "scripts/harness/check_code_risks.py": "c5ee38185f55ea28691d1007d50b12f5bc429130ce772c96b64718b56db2766a",
+    "scripts/harness/check_code_risks.py": "2b333f341ed4422c5ae7f14dcadcae35ff4e73368226c51d30bb72ebda3e54d8",
     "scripts/harness/check_controls.py": "f8435998f4c663be85213b0c3c6a0ec6702f7858c796323f233e05defc27f420",
     "scripts/harness/check_secrets.py": "05a5bcfd35cc155506209bd7baeb94093f02621ff7a362a13e19fda18115a133",
     "scripts/harness/check_structure.py": "3585c5142ee60de8d13d3a6f2aac8d4b2481d81050e8d8a7cd1e7af6da35aab1",
