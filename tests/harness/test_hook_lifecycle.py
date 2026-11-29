@@ -32,9 +32,23 @@ def stop_payload(session: str = "s1", active: bool | None = None) -> str:
     return json.dumps(data)
 
 
-def stop(verify: FakeVerify, state: Path, raw_payload: str | None = None) -> hook.Response:
+def stop(
+    verify: FakeVerify,
+    state: Path,
+    raw_payload: str | None = None,
+    has_changes_fn: hook.HasChangesFn = lambda: True,
+) -> hook.Response:
+    # The change probe is injected: in a clean git checkout (the mirror's CI) the real
+    # `git status` would make Stop skip verify.
     body = stop_payload() if raw_payload is None else raw_payload
-    return hook.run("claude", "stop", body, verify_fn=verify, state_dir=state)
+    return hook.run(
+        "claude",
+        "stop",
+        body,
+        verify_fn=verify,
+        state_dir=state,
+        has_changes_fn=has_changes_fn,
+    )
 
 
 def test_passing_verify_lets_the_session_stop(tmp_path: Path) -> None:
