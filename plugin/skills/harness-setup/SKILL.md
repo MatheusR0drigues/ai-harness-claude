@@ -70,7 +70,7 @@ Nem todo repositório precisa da mesma burocracia. Avalie **4 sinais objetivos**
 8. **Avaliar subagente especialista local (Perfil 3).** Em plataformas ou domínios ricos que dependam de MCP, ontologia interna ou regras profundas de stack, avalie com o humano criar `.claude/agents/<dominio>-architect.md` seguindo a skill [create-specialist](../create-specialist/SKILL.md).
 9. **Configurar `harness.toml`, revisar hooks e registrar ADR.**
    - Ajuste `[project].name`, `[packs].enabled`, `[secrets].extra_patterns` (sem valores reais) e gates da stack em `harness.toml` (lista `argv`, `fast = true` apenas nos rápidos), sem enfraquecer `harness/core.toml`.
-   - Revise `.claude/settings.json`: comandos `python scripts/harness/cli.py hook <evento> --agent claude` sem aspas duplas (`python3` em Unix se `python` não for Python 3). Nunca edite hooks sem aprovação explícita do humano.
+   - Revise `.claude/settings.json`: comando `python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook <evento> --agent claude` (`python3` em Unix se `python` não for Python 3; instalações antigas migram com `python scripts/harness/cli.py init --force`). Nunca edite hooks sem aprovação explícita do humano.
    - Registre o perfil escolhido, packs ativos e convenções de contexto/contratos em `docs/adr/`.
 10. **Validar nos sensores.** No repositório alvo, execute `python scripts/harness/doctor.py`, `python scripts/harness/check_structure.py` e `python scripts/harness/verify.py`. Todos devem retornar código `0` (incluindo verificação de integridade de ponteiros no `CLAUDE.md`); apresente a saída real.
 

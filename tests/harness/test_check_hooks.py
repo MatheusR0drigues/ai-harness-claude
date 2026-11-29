@@ -16,6 +16,15 @@ SETTINGS = ".claude/settings.json"
 RESEARCH_GUARD = "python harness/packs/research-guard/scripts/research_guard.py"
 RESEARCH_GUARD_SCRIPT = "harness/packs/research-guard/scripts/research_guard.py"
 THIRD_PARTY_COMMAND = 'python "${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py" pre'
+KIT_CLI = 'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py"'
+KIT_FORM = KIT_CLI + " hook <event> --agent claude"
+LEGACY_CLI = "python scripts/harness/cli.py"
+MIGRATE_HINT = "; run `python scripts/harness/cli.py init --force` to migrate"
+QUOTES_ERROR = f"commands must contain no double quotes except the kit command `{KIT_FORM}`"
+WHITESPACE_ERROR = (
+    "commands must not contain control characters or non-ASCII whitespace "
+    "(the shell does not split on them)"
+)
 
 
 def default_hooks() -> dict[str, object]:
@@ -27,7 +36,7 @@ def default_hooks() -> dict[str, object]:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": "python scripts/harness/cli.py hook pre --agent claude",
+                            "command": f"{KIT_CLI} hook pre --agent claude",
                             "timeout": 30,
                         }
                     ],
@@ -39,7 +48,7 @@ def default_hooks() -> dict[str, object]:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": "python scripts/harness/cli.py hook post --agent claude",
+                            "command": f"{KIT_CLI} hook post --agent claude",
                             "timeout": 60,
                         }
                     ],
@@ -50,9 +59,7 @@ def default_hooks() -> dict[str, object]:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": (
-                                "python scripts/harness/cli.py hook session-start --agent claude"
-                            ),
+                            "command": f"{KIT_CLI} hook session-start --agent claude",
                             "timeout": 30,
                         }
                     ]
@@ -63,7 +70,7 @@ def default_hooks() -> dict[str, object]:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": "python scripts/harness/cli.py hook stop --agent claude",
+                            "command": f"{KIT_CLI} hook stop --agent claude",
                             "timeout": 300,
                         }
                     ]
@@ -162,8 +169,28 @@ def test_nonexistent_script_is_reported(tmp_path: Path) -> None:
     assert any("does not exist" in e for e in errors)
 
 
+def test_kit_command_with_missing_cli_is_reported(tmp_path: Path) -> None:
+    write_hook_configs(tmp_path)
+    (tmp_path / cs.CLI).unlink()
+
+    errors = cs.check_hooks(tmp_path)
+
+    missing = ", ".join(f"{event} (hook {cli})" for event, cli in cs.HOOK_EVENTS.items())
+    assert errors == [
+        *(
+            f"{SETTINGS} hooks.{event}[0].hooks[0]: `{cs.CLI}` does not exist"
+            for event in cs.HOOK_EVENTS
+        ),
+        f"{SETTINGS}: missing harness events: {missing}",
+    ]
+
+
 def cmd(event: str, agent: str = "claude") -> str:
-    return f"python scripts/harness/cli.py hook {event} --agent {agent}"
+    return f"{KIT_CLI} hook {event} --agent {agent}"
+
+
+def legacy_cmd(event: str) -> str:
+    return f"{LEGACY_CLI} hook {event} --agent claude"
 
 
 def command_handler(command: str) -> dict[str, object]:
@@ -280,23 +307,84 @@ def test_third_party_quotes_with_project_dir_accepted(
     assert cs.check_hooks(tmp_path) == []
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        'python "scripts/harness/cli.py" hook pre --agent claude',
-        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook pre --agent claude',
-    ],
-    ids=["quoted-cli", "quoted-project-dir-cli"],
-)
-def test_harness_command_with_quotes_fails(tmp_path: Path, command: str) -> None:
+def test_harness_command_with_quotes_fails(tmp_path: Path) -> None:
     data = kit_settings()
-    data["hooks"]["PreToolUse"][0]["hooks"].append(command_handler(command))
+    quoted = 'python "scripts/harness/cli.py" hook pre --agent claude'
+    data["hooks"]["PreToolUse"][0]["hooks"].append(command_handler(quoted))
     write_hook_configs(tmp_path, data)
 
     errors = cs.check_hooks(tmp_path)
 
     label = f"{SETTINGS} hooks.PreToolUse[0].hooks[1]"
-    assert any(e.startswith(f"{label}: commands must contain no double quotes") for e in errors)
+    assert f"{label}: {QUOTES_ERROR}" in errors
+
+
+def test_kit_command_with_project_dir_quotes_is_accepted(tmp_path: Path) -> None:
+    write_hook_configs(tmp_path)
+
+    assert cs.check_hooks(tmp_path) == []
+
+
+def test_legacy_kit_command_fails_with_migration_hint(tmp_path: Path) -> None:
+    data = kit_settings()
+    data["hooks"]["Stop"] = [{"hooks": [command_handler(legacy_cmd("stop"))]}]
+    write_hook_configs(tmp_path, data)
+
+    assert cs.check_hooks(tmp_path) == [
+        f"{SETTINGS} hooks.Stop[0].hooks[0]: harness call must be exactly "
+        f"`{KIT_CLI} hook stop --agent claude`{MIGRATE_HINT}",
+        f"{SETTINGS}: missing harness events: Stop (hook stop)",
+    ]
+
+
+def test_kit_and_legacy_calls_in_one_event_fail(tmp_path: Path) -> None:
+    data = kit_settings()
+    data["hooks"]["PreToolUse"] = [
+        {"matcher": "", "hooks": [command_handler(cmd("pre")), command_handler(legacy_cmd("pre"))]}
+    ]
+    write_hook_configs(tmp_path, data)
+
+    assert cs.check_hooks(tmp_path) == [
+        f"{SETTINGS} hooks.PreToolUse[0].hooks[1]: harness call must be exactly "
+        f"`{KIT_CLI} hook pre --agent claude`{MIGRATE_HINT}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("\xa0" + cmd("stop"), id="nbsp-leading"),
+        pytest.param("\x0b" + cmd("stop"), id="vertical-tab-leading"),
+        pytest.param(cmd("stop") + "\r", id="carriage-return-trailing"),
+        pytest.param(cmd("stop").replace("python ", "python\xa0", 1), id="nbsp-after-python"),
+        pytest.param(cmd("stop").replace("python ", "python\r", 1), id="cr-after-python"),
+        pytest.param(cmd("stop").replace("python ", "python\n", 1), id="newline-after-python"),
+        pytest.param(cmd("stop").replace("python ", "python\t", 1), id="tab-after-python"),
+        pytest.param(cmd("stop").replace(" hook", "\nhook", 1), id="newline-before-hook"),
+        pytest.param(
+            legacy_cmd("stop").replace("python ", "python\x1f", 1), id="legacy-unit-separator"
+        ),
+    ],
+)
+def test_harness_command_with_control_or_unicode_whitespace_fails(
+    tmp_path: Path, command: str
+) -> None:
+    data = kit_settings()
+    data["hooks"]["Stop"] = [{"hooks": [command_handler(command)]}]
+    write_hook_configs(tmp_path, data)
+
+    errors = cs.check_hooks(tmp_path)
+
+    assert f"{SETTINGS} hooks.Stop[0].hooks[0]: {WHITESPACE_ERROR}" in errors
+    assert f"{SETTINGS}: missing harness events: Stop (hook stop)" in errors
+
+
+def test_surrounding_ascii_spaces_on_the_kit_command_are_accepted(tmp_path: Path) -> None:
+    data = kit_settings()
+    data["hooks"]["Stop"] = [{"hooks": [command_handler(f"  {cmd('stop')}  ")]}]
+    write_hook_configs(tmp_path, data)
+
+    assert cs.check_hooks(tmp_path) == []
 
 
 @pytest.mark.parametrize("event", ["UserPromptSubmit", "PreCompact"])
@@ -378,29 +466,32 @@ def test_kit_tool_event_requires_empty_matcher(tmp_path: Path, event: str, cli_e
 
 
 @pytest.mark.parametrize(
-    ("command", "message"),
+    ("command", "messages"),
     [
         pytest.param(
-            cmd("post"), "Stop must call `hook stop`, not `hook post`", id="event-swapped"
+            cmd("post"),
+            ["Stop must call `hook stop`, not `hook post`"],
+            id="event-swapped",
         ),
         pytest.param(
             cmd("stop", agent="antigravity"),
-            "command uses --agent antigravity; expected --agent claude",
+            [QUOTES_ERROR, "command uses --agent antigravity; expected --agent claude"],
             id="wrong-agent",
         ),
+        pytest.param(cmd("stop") + " --verbose", [QUOTES_ERROR], id="extra-argument-quoted"),
         pytest.param(
-            cmd("stop") + " --verbose",
-            "harness call must be exactly `python scripts/harness/cli.py hook stop --agent claude`",
-            id="extra-argument",
+            legacy_cmd("stop") + " --verbose",
+            [f"harness call must be exactly `{KIT_CLI} hook stop --agent claude`"],
+            id="extra-argument-legacy",
         ),
     ],
 )
-def test_kit_command_format_rules(tmp_path: Path, command: str, message: str) -> None:
+def test_kit_command_format_rules(tmp_path: Path, command: str, messages: list[str]) -> None:
     data = kit_settings()
     data["hooks"]["Stop"] = [{"hooks": [command_handler(command)]}]
     write_hook_configs(tmp_path, data)
 
     assert cs.check_hooks(tmp_path) == [
-        f"{SETTINGS} hooks.Stop[0].hooks[0]: {message}",
+        *(f"{SETTINGS} hooks.Stop[0].hooks[0]: {message}" for message in messages),
         f"{SETTINGS}: missing harness events: Stop (hook stop)",
     ]

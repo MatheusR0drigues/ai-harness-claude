@@ -6,7 +6,8 @@ Checks the guidance and wiring that Claude Code reads; no other IDE layout is re
 - .claude/rules/*.md (optional): optional YAML front matter with `paths:`, < 24000 bytes.
 - .claude/skills/<name>/SKILL.md (optional): name = folder, lowercase-hyphen, description length.
 - .claude/settings.json (required): `{hooks: {Event: [...]}}`, every harness call is
-  `python scripts/harness/cli.py hook <event> --agent claude` without double quotes,
+  `python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook <event> --agent claude`,
+  the only command allowed to carry double quotes (ADR-0033),
   all four harness events are wired, tool events use `"matcher": ""`.
 - Every repository path quoted in backticks in CLAUDE.md, README.md, .claude/ and docs/*.md
   exists.
@@ -65,9 +66,16 @@ AGENT = "claude"
 HOOK_EVENTS = dialect.RENDERED_EVENTS  # hook event -> harness CLI event, in render order
 TOOL_EVENTS = dialect.TOOL_EVENTS
 HOOK_CALL = re.compile(r"\bhook\s+([\w-]+)\s+--agent\s+([\w-]+)")
+PROJECT_DIR = "${CLAUDE_PROJECT_DIR}"
+# Single literal spaces and ASCII-only `\w`: a shell splits on nothing else, so
+# a command is accepted only when `HARNESS_COMMAND.fullmatch(command.strip(" "))`.
 HARNESS_COMMAND = re.compile(
-    r"^python3?\s+scripts/harness/cli\.py\s+hook\s+[\w-]+\s+--agent\s+claude$"
+    r'python3? "\$\{CLAUDE_PROJECT_DIR\}/scripts/harness/cli\.py"'
+    r" hook [\w-]+ --agent claude",
+    re.ASCII,
 )
+KIT_COMMAND_FORM = f'python "{PROJECT_DIR}/{CLI}" hook <event> --agent {AGENT}'
+MIGRATE_HINT = f"; run `python {CLI} init --force` to migrate"
 DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 
 PLUGIN = "plugin"
@@ -133,7 +141,8 @@ PRIVATE_TOKEN_HASHES = frozenset(
 HINT = (
     "Fix the files listed above. Keep CLAUDE.md a short map (detail goes to rules or skills), "
     "keep every rule below 24000 bytes with valid front matter, wire .claude/settings.json with "
-    "`python scripts/harness/cli.py hook <event> --agent claude` (no double quotes) and "
+    '`python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook <event> '
+    "--agent claude` and "
     "keep plugin/ free of private-domain and other-IDE content. Never edit this gate to make it "
     "pass."
 )
@@ -423,6 +432,8 @@ def _path_tokens(command: str) -> list[str]:
     tokens: list[str] = []
     for raw in command.split():
         token = raw.strip("\"'")
+        if token.startswith(PROJECT_DIR + "/"):  # the kit command: root-relative path
+            token = token[len(PROJECT_DIR) + 1 :]
         if "/" not in token and "\\" not in token:
             continue
         if token.startswith(("-", "/", "~", "$", "%")) or "://" in token or DRIVE_PATH.match(token):
@@ -434,10 +445,15 @@ def _path_tokens(command: str) -> list[str]:
 def _check_command(command: str, label: str, root: Path) -> list[str]:
     """Rules every hook command obeys (CWD = repository root)."""
     errors: list[str] = []
-    if '"' in command:
+    if any(ord(c) < 32 or 127 <= ord(c) <= 159 or (c.isspace() and c != " ") for c in command):
         errors.append(
-            f"{label}: commands must contain no double quotes; "
-            f"use `python {CLI} hook <event> --agent {AGENT}`"
+            f"{label}: commands must not contain control characters or non-ASCII "
+            "whitespace (the shell does not split on them)"
+        )
+    if '"' in command and not HARNESS_COMMAND.fullmatch(command.strip(" ")):
+        errors.append(
+            f"{label}: commands must contain no double quotes except the kit command "
+            f"`{KIT_COMMAND_FORM}`"
         )
     for token in _path_tokens(command):
         normalized = token.replace("\\", "/")
@@ -453,7 +469,7 @@ def _check_harness_call(
     errors: list[str] = []
     call = HOOK_CALL.search(command)
     if call is None:
-        return None, [f"{label}: harness call must be `python {CLI} hook <event> --agent {AGENT}`"]
+        return None, [f"{label}: harness call must be `{KIT_COMMAND_FORM}`"]
     cli_event, agent = call.groups()
     expected = HOOK_EVENTS.get(event)
     if expected is None:
@@ -496,10 +512,12 @@ def _check_entry(entry: dialect.HookEntry, root: Path) -> tuple[list[str], int]:
                 command, event, entry.matcher, entry_label
             )
             command_errors += call_errors
-            if not command_errors and not HARNESS_COMMAND.match(command.strip()):
+            if not command_errors and not HARNESS_COMMAND.fullmatch(command.strip(" ")):
                 command_errors.append(
                     f"{entry_label}: harness call must be exactly "
-                    f"`python {CLI} hook {HOOK_EVENTS[event]} --agent {AGENT}`"
+                    f'`python "{PROJECT_DIR}/{CLI}" hook {HOOK_EVENTS[event]} '
+                    f"--agent {AGENT}`"
+                    + (MIGRATE_HINT if command.strip(" ") in dialect.LEGACY_KIT_COMMANDS else "")
                 )
             if harness_event is not None and not command_errors:
                 calls += 1
@@ -616,7 +634,7 @@ def _relative_refs(text: str) -> set[str]:
     """`../` targets of markdown links and of backtick spans that start with `../`.
 
     Only spans that begin with the path count: a quoted command such as
-    `python scripts/harness/cli.py ...` runs from the repository root.
+    `python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" ...` is anchored at the root.
     Placeholders (`<`, `>`, `*`, `{`, `}`) are ignored.
     """
     candidates: list[str] = re.findall(r"\]\((\.\./[^)\s]+)\)", text)

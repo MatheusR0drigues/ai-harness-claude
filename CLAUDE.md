@@ -43,7 +43,7 @@ Este arquivo é um mapa enxuto (alvo de 150 linhas; `scripts/harness/check_struc
 | `harness/templates/` | Modelos projetados em repositórios de projeto (`CLAUDE.md`, `harness.toml`, hooks). |
 | `harness/packs/` | Packs opcionais por stack (`python`, `node`, `web-ui`, `research-guard`, `data-engineering`, `bi-pbip`). |
 | `harness.toml` | Configuração deste repositório: gates do grupo `harness` e escopo dos scanners locais. |
-| `.claude/settings.json` | Hooks ativos que protegem este repositório (`CWD = raiz`, comandos sem aspas duplas). |
+| `.claude/settings.json` | Hooks ativos que protegem este repositório (`CWD = raiz`, comando do kit ancorado em `${CLAUDE_PROJECT_DIR}`). |
 | `tests/harness/` | Suíte determinística do próprio harness; fixtures em `tests/fixtures/`. |
 | `docs/` | ADRs (`docs/adr/`), princípios, setup do Claude Code e modelo de ameaças. |
 | `specs/` | Especificações `spec-driven`, uma pasta por feature. |

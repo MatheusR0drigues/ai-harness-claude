@@ -32,7 +32,7 @@ Essa separação evita que hooks de código rodem em workspaces sem `scripts/har
 | `harness/baseline.json` | Hashes SHA-256 (LF) dos arquivos protegidos do kit para detecção de adulteração ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)). |
 | `harness/templates/` | Templates limpos usados pelo `init.py` para inicializar novos projetos (`CLAUDE.md`, `harness.toml`, `settings.claude.json`, regras e `anti-patterns.md`). |
 | `harness/packs/` | Packs opt-in por stack: `python`, `node`, `web-ui`, `research-guard`, `data-engineering` e `bi-pbip`. |
-| `.claude/settings.json` | Configuração de hooks ativa protegendo o próprio `ai-harness` (`CWD = raiz`, comandos sem aspas duplas per ADR-0004). |
+| `.claude/settings.json` | Configuração de hooks ativa protegendo o próprio `ai-harness` (`CWD = raiz`, comando do kit ancorado em `${CLAUDE_PROJECT_DIR}` per ADR-0033). |
 | `docs/` | Decisões arquiteturais (`docs/adr/`), [guia de setup](docs/agent-setup.md), [princípios](docs/harness-principles.md) e [modelo de ameaças](docs/llm-threat-model.md). |
 | `tests/` | Suíte determinística (`tests/harness/`) e fixtures de payloads/specs (`tests/fixtures/`), sem rede real, relógio real ou `sleep`. |
 

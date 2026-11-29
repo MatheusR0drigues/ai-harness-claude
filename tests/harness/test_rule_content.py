@@ -16,7 +16,7 @@ PLUGIN = ROOT / "plugin"
 ADOPTION_TITLE = "Adoção em repositório existente"
 ADOPTION_TERMS = (
     "comando",  # kit entries are owned by their handler command
-    "scripts/harness/cli.py hook",  # the command that marks a kit entry
+    'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook',  # kit entry
     "specs/_<nome>/",  # legacy spec folders skipped by validate_spec
     "_legado",  # example of the legacy folder name
     "[init] skip_templates",  # optional project templates

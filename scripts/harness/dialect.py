@@ -3,7 +3,8 @@
 Same contract as scripts/harness/dialect.py (ADR-0022): init.py, check_tamper.py and
 check_structure.py call it instead of hard-coding the agent format. The Claude export copies
 this file byte for byte as scripts/harness/dialect.py. A kit entry is a handler whose
-`command.strip()` is a kit command; every other key, matcher group and handler is the project's.
+`command.strip(" ")` (ASCII spaces only) is a kit command; every other key, matcher group
+and handler is the project's.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ DIALECT = "claude"
 HOOKS_REL = ".claude/settings.json"
 AGENT = "claude"
 CLI = "scripts/harness/cli.py"
+PROJECT_DIR = "${CLAUDE_PROJECT_DIR}"
+KIT_CLI_COMMAND = 'python "' + PROJECT_DIR + "/" + CLI + '" hook <event> --agent ' + AGENT
 RENDERED_EVENTS: dict[str, str] = {  # Claude Code hook event -> harness CLI event
     "PreToolUse": "pre",
     "PostToolUse": "post",
@@ -80,8 +83,18 @@ PACK_HOOK_COMMANDS: dict[str, tuple[str, ...]] = {
     "research-guard": ("python harness/packs/research-guard/scripts/research_guard.py",),
 }
 KIT_COMMANDS: frozenset[str] = frozenset(
-    {f"python {CLI} hook {cli_event} --agent {AGENT}" for cli_event in RENDERED_EVENTS.values()}
+    {KIT_CLI_COMMAND.replace("<event>", cli_event) for cli_event in RENDERED_EVENTS.values()}
     | {command for pack in config.SUPPORTED_PACKS for command in PACK_HOOK_COMMANDS.get(pack, ())}
+)
+# Relative commands the kit wrote before specs/claude-hook-project-dir (ADR-0033). A literal
+# table used only to recognise and remove old entries on `init --force`, never to generate them.
+LEGACY_KIT_COMMANDS: frozenset[str] = frozenset(
+    {
+        "python scripts/harness/cli.py hook pre --agent claude",
+        "python scripts/harness/cli.py hook post --agent claude",
+        "python scripts/harness/cli.py hook session-start --agent claude",
+        "python scripts/harness/cli.py hook stop --agent claude",
+    }
 )
 
 
@@ -140,7 +153,9 @@ def _as_map(value: object) -> dict[str, object] | None:
 def _is_kit_handler(handler: object) -> bool:
     handler_map = _as_map(handler)
     command = handler_map.get("command") if handler_map is not None else None
-    return isinstance(command, str) and command.strip() in KIT_COMMANDS
+    # Only ASCII spaces are trimmed: `str.strip()` also drops NBSP, VT and US, which a shell
+    # does not split on, so those variants run something else and are not kit entries.
+    return isinstance(command, str) and command.strip(" ") in KIT_COMMANDS | LEGACY_KIT_COMMANDS
 
 
 def _kit_handlers(doc: dict[str, object]) -> Iterator[tuple[str, object, object]]:

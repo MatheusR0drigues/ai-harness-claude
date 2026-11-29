@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python scripts/harness/cli.py hook pre --agent claude",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py\" hook pre --agent claude",
             "timeout": 30
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python scripts/harness/cli.py hook post --agent claude",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py\" hook post --agent claude",
             "timeout": 60
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python scripts/harness/cli.py hook session-start --agent claude",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py\" hook session-start --agent claude",
             "timeout": 30
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python scripts/harness/cli.py hook stop --agent claude",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py\" hook stop --agent claude",
             "timeout": 300
           }
         ]

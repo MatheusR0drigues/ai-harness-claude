@@ -27,7 +27,7 @@ SOURCE_CLI = REPO_ROOT / "scripts" / "harness" / "cli.py"
 AGENTS_TEMPLATE = REPO_ROOT / "harness" / "templates" / "CLAUDE.md"
 HOOKS_REL = ".claude/settings.json"
 HOOKS_TAMPER = f"modified protected harness file: {HOOKS_REL}"
-KIT_PRE_COMMAND = "python scripts/harness/cli.py hook pre --agent claude"
+KIT_PRE_COMMAND = 'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook pre --agent claude'
 THIRD_PARTY_PRE: dict[str, Any] = {
     "matcher": "Bash",
     "hooks": [

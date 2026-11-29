@@ -21,10 +21,10 @@ SETTINGS_TEMPLATE = SOURCE / "harness" / "templates" / "settings.claude.json"
 RESEARCH_GUARD = "python harness/packs/research-guard/scripts/research_guard.py"
 KIT_COMMANDS = frozenset(
     {
-        "python scripts/harness/cli.py hook pre --agent claude",
-        "python scripts/harness/cli.py hook post --agent claude",
-        "python scripts/harness/cli.py hook session-start --agent claude",
-        "python scripts/harness/cli.py hook stop --agent claude",
+        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook pre --agent claude',
+        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook post --agent claude',
+        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook session-start --agent claude',
+        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook stop --agent claude',
         RESEARCH_GUARD,
     }
 )
@@ -228,6 +228,84 @@ def test_init_force_twice_is_idempotent_with_third_party_entries(
     assert (target / HOOKS_REL).read_bytes() == first_settings
     assert (target / "harness" / "baseline.json").read_bytes() == first_baseline
     assert_project_entries_kept(read_settings(target))
+
+
+PROJECT_DIR_CLI = '"${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py"'
+KIT_EVENTS = ("pre", "post", "session-start", "stop")
+NEW_COMMANDS = sorted(
+    f"python {PROJECT_DIR_CLI} hook {event} --agent claude" for event in KIT_EVENTS
+)
+LEGACY_COMMANDS = sorted(
+    f"python scripts/harness/cli.py hook {event} --agent claude" for event in KIT_EVENTS
+)
+
+
+def legacy_settings() -> Doc:
+    """The template with the relative commands the kit wrote before the project-dir form."""
+    doc = template_settings()
+    for groups in doc["hooks"].values():
+        for group in groups:
+            for handler in group["hooks"]:
+                handler["command"] = handler["command"].replace(
+                    PROJECT_DIR_CLI, "scripts/harness/cli.py"
+                )
+    return doc
+
+
+def cli_commands(doc: Doc) -> list[str]:
+    return sorted(c for c in commands(doc) if "scripts/harness/cli.py" in c)
+
+
+def test_template_has_only_project_dir_kit_commands() -> None:
+    assert cli_commands(template_settings()) == NEW_COMMANDS
+    assert not set(commands(template_settings())) & set(LEGACY_COMMANDS)
+
+
+def test_init_creates_settings_with_project_dir_kit_commands(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target) == 0
+
+    assert cli_commands(read_settings(target)) == NEW_COMMANDS
+
+
+def test_init_without_force_reports_conflict_for_legacy_kit_commands(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = make_target(tmp_path)
+    write_settings(target, with_project_entries(legacy_settings()))
+    before = snapshot(target)
+    capsys.readouterr()
+
+    assert run_init(target) == 1
+
+    out = capsys.readouterr().out
+    assert f"conflict: {HOOKS_REL}" in out
+    assert "--force" in out
+    assert snapshot(target) == before
+
+
+def test_init_force_migrates_legacy_kit_commands_keeping_third_party(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = make_target(tmp_path)
+    doc = with_project_entries(legacy_settings())
+    doc["hooks"]["PreToolUse"][0]["hooks"].append(copy.deepcopy(THIRD_PARTY_HANDLER))
+    write_settings(target, doc)
+    capsys.readouterr()
+
+    assert run_init(target, "--force") == 0
+
+    assert f"merge: {HOOKS_REL}" in capsys.readouterr().out
+    merged = read_settings(target)
+    assert cli_commands(merged) == NEW_COMMANDS
+    assert not set(commands(merged)) & set(LEGACY_COMMANDS)
+    kit_pre = template_settings()["hooks"]["PreToolUse"][0]["hooks"][0]
+    assert merged["hooks"]["PreToolUse"] == [
+        {"matcher": "", "hooks": [kit_pre, THIRD_PARTY_HANDLER]},
+        BASH_GROUP,
+    ]
+    assert_project_entries_kept(merged)
 
 
 def _change_timeout(doc: Doc) -> None:

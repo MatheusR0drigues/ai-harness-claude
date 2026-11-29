@@ -31,7 +31,7 @@ Em sistemas Unix onde `python` apontar para Python 2 ou não existir, utilize `p
 
 - `.claude/rules/`: regras locais específicas do projeto (máximo de `24000` bytes por arquivo).
 - `.claude/skills/<skill>/SKILL.md`: skills específicas do repositório, quando houver.
-- `.claude/settings.json`: configuração de lifecycle hooks do Claude Code (`CWD = raiz`, comandos sem aspas duplas).
+- `.claude/settings.json`: configuração de lifecycle hooks do Claude Code (`CWD = raiz`, comando do kit ancorado em `${CLAUDE_PROJECT_DIR}`).
 - `specs/<feature>/`: especificações `spec-driven` (`requirements.md`, `design.md`, `tasks.md`, `progress.md`).
 - `scripts/harness/`: runtime `stdlib-only` de hooks, guardas e sensores determinísticos.
 - `harness/core.toml` e `harness.toml`: baseline de controles e configuração local do projeto.
