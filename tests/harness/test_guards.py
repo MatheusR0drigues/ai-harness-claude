@@ -11,7 +11,7 @@ import re
 import sys
 import time
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 
 import guards
@@ -1858,6 +1858,368 @@ def test_git_workflow_allows_status_and_worktree_add_in_main_checkout(
     )
 
     assert guards.git_workflow(event, root=main_repo) is None
+
+
+def _path_forms(path: PurePath) -> dict[str, str]:
+    """The same absolute path spelled as Windows backslash, Windows slash and Git Bash.
+
+    Those spellings only exist for a path with a drive letter. On a POSIX host (CI runs on
+    Ubuntu) `tmp_path` is `/tmp/...`, so every name maps to the one POSIX spelling and the
+    tests still run and assert the same decision for it.
+    """
+    slashed = path.as_posix()
+    if not re.match(r"^[A-Za-z]:/", slashed):
+        return {"backslash": slashed, "slash": slashed, "gitbash": slashed}
+    return {
+        "backslash": slashed.replace("/", "\\"),
+        "slash": slashed,
+        "gitbash": "/" + slashed[0].lower() + slashed[2:],
+    }
+
+
+def test_path_forms_returns_a_single_spelling_for_a_posix_path() -> None:
+    forms = _path_forms(PurePosixPath("/tmp/x"))
+
+    assert set(forms.values()) == {"/tmp/x"}
+
+
+def test_path_forms_returns_three_spellings_for_a_drive_path() -> None:
+    forms = _path_forms(PureWindowsPath("C:/Users/x"))
+
+    assert forms == {
+        "backslash": "C:\\Users\\x",
+        "slash": "C:/Users/x",
+        "gitbash": "/c/Users/x",
+    }
+
+
+def _write_event(path: str, cwd: Path) -> Event:
+    return Event(
+        agent="claude",
+        event="pre",
+        kind="write",
+        tool="Write",
+        paths=(path,),
+        content="x = 1\n",
+        cwd=str(cwd),
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("/c/Users/x", "C:/Users/x"),
+        ("/D/work/y", "D:/work/y"),
+        ("/c", "C:/"),
+        ("/c/", "C:/"),
+        ("/cd/x", "/cd/x"),
+        ("/usr/bin", "/usr/bin"),
+        ("C:/Users/x", "C:/Users/x"),
+        ("//?/C:/x", "C:/x"),
+    ],
+)
+def test_strip_win32_device_prefix_converts_git_bash_drive_on_windows(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: str
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: True)
+
+    # Pure path normalizer has no public wrapper (spec git-guard-history-and-msys-paths 2.1).
+    assert guards._strip_win32_device_prefix(raw) == expected  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize("raw", ["/c/Users/x", "/D/work/y", "/c"])
+def test_strip_win32_device_prefix_keeps_git_bash_drive_off_windows(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: False)
+
+    # Pure path normalizer has no public wrapper (spec git-guard-history-and-msys-paths 2.1).
+    assert guards._strip_win32_device_prefix(raw) == raw  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize("form", ["backslash", "slash", "gitbash"])
+def test_git_workflow_write_decision_is_independent_of_path_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: True)
+    main_repo, wt_feat, wt_main, _ = _setup_worktree_fixture(tmp_path)
+
+    blocked = guards.git_workflow(
+        _write_event(_path_forms(wt_main / "foo.py")[form], wt_main), root=main_repo
+    )
+    allowed = guards.git_workflow(
+        _write_event(_path_forms(wt_feat / "foo.py")[form], wt_feat), root=main_repo
+    )
+
+    assert blocked is not None
+    assert "main" in blocked
+    assert allowed is None
+
+
+@pytest.mark.parametrize("form", ["backslash", "slash", "gitbash"])
+def test_privileged_config_decision_is_independent_of_path_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: True)
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+
+    blocked = guards.privileged_config(
+        _write_event(_path_forms(wt_feat / ".claude" / "settings.json")[form], wt_feat),
+        root=main_repo,
+    )
+    nested = guards.privileged_config(
+        _write_event(_path_forms(wt_feat / ".claude" / "settings.json")[form], wt_feat),
+        root=main_repo,
+    )
+    allowed = guards.privileged_config(
+        _write_event(_path_forms(wt_feat / "README.md")[form], wt_feat), root=main_repo
+    )
+
+    assert blocked is not None
+    assert nested is not None
+    assert allowed is None
+
+
+@pytest.mark.parametrize("form", ["backslash", "slash", "gitbash"])
+def test_harness_integrity_decision_is_independent_of_path_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: True)
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+    state_dir = tmp_path / "state"
+
+    blocked = guards.harness_integrity(
+        _write_event(_path_forms(wt_feat / "scripts" / "harness" / "cli.py")[form], wt_feat),
+        root=main_repo,
+        state_dir=state_dir,
+    )
+    allowed = guards.harness_integrity(
+        _write_event(_path_forms(wt_feat / "README.md")[form], wt_feat),
+        root=main_repo,
+        state_dir=state_dir,
+    )
+
+    assert blocked is not None
+    assert "cli.py" in blocked
+    assert allowed is None
+
+
+def test_privileged_config_blocks_global_config_in_git_bash_form(
+    tmp_path: Path, fake_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: True)
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+    target = fake_home / ".claude" / "settings.json"
+    global_cfg = _path_forms(target)["gitbash"]
+
+    reason = guards.privileged_config(_write_event(global_cfg, wt_feat), root=main_repo)
+
+    assert reason is not None
+    assert "global" in reason
+
+
+def test_git_workflow_does_not_convert_git_bash_path_off_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: False)
+    main_repo, _, wt_main, _ = _setup_worktree_fixture(tmp_path)
+    bash_form = "/c/wt-main/foo.py"
+
+    # Pure path normalizer has no public wrapper (spec git-guard-history-and-msys-paths 2.1).
+    assert guards._normalize_input_path(bash_form) == bash_form  # pyright: ignore[reportPrivateUsage]
+    assert guards.git_workflow(_write_event(bash_form, wt_main), root=main_repo) is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("/c/../x", "C:/x"),
+        ("/c/a/../../x", "C:/x"),
+        ("C:/../x", "C:/x"),
+        ("C:/../../x", "C:/x"),
+        ("C:/a/b/../c", "C:/a/c"),
+        ("C:/..", "C:/"),
+        ("C:/", "C:/"),
+    ],
+)
+def test_normalize_input_path_never_climbs_above_the_drive_root_on_windows(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: str
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: True)
+
+    # Pure path normalizer has no public wrapper (spec git-guard-history-and-msys-paths 4.1).
+    assert guards._normalize_input_path(raw) == expected  # pyright: ignore[reportPrivateUsage]
+
+
+def _dotdot_forms(path: Path) -> dict[str, str]:
+    """`/c/../<rest>` and `C:/../<rest>` spellings of a drive path; the path itself on POSIX."""
+    slashed = path.as_posix()
+    if not re.match(r"^[A-Za-z]:/", slashed):
+        return {"gitbash": slashed, "drive": slashed}
+    return {
+        "gitbash": "/" + slashed[0].lower() + "/.." + slashed[2:],
+        "drive": slashed[:2] + "/.." + slashed[2:],
+    }
+
+
+@pytest.mark.parametrize("form", ["gitbash", "drive"])
+@pytest.mark.parametrize("sub", ["commit", "merge"])
+def test_git_workflow_blocks_dotdot_from_drive_root_to_main_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, sub: str
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: True)
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+    target = _dotdot_forms(main_repo)[form]
+
+    dash_c = guards.git_workflow(_history_event(f'git -C "{target}" {sub} x', wt_feat), main_repo)
+    chained = guards.git_workflow(
+        _history_event(f'cd "{target}" && git {sub} x', wt_feat), main_repo
+    )
+
+    assert dash_c is not None
+    assert chained is not None
+
+
+@pytest.mark.parametrize("form", ["gitbash", "drive"])
+def test_write_guards_block_dotdot_from_drive_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    monkeypatch.setattr(guards, "_is_windows", lambda: True)
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+    main_file = _dotdot_forms(main_repo / "foo.py")[form]
+    cli_file = _dotdot_forms(wt_feat / "scripts" / "harness" / "cli.py")[form]
+
+    main_reason = guards.git_workflow(_write_event(main_file, wt_feat), root=main_repo)
+    cli_reason = guards.harness_integrity(
+        _write_event(cli_file, wt_feat), root=main_repo, state_dir=tmp_path / "state"
+    )
+
+    assert main_reason is not None
+    assert cli_reason is not None
+
+
+HISTORY_SUBCOMMANDS = ["merge", "pull", "rebase", "cherry-pick", "revert", "am"]
+
+
+def _history_event(command: str, cwd: Path) -> Event:
+    return Event(
+        agent="claude",
+        event="pre",
+        kind="shell",
+        tool="run_command",
+        command=command,
+        cwd=str(cwd),
+    )
+
+
+@pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)
+def test_git_workflow_blocks_history_subcommand_in_main_checkout(tmp_path: Path, sub: str) -> None:
+    main_repo, _, _, _ = _setup_worktree_fixture(tmp_path)
+
+    reason = guards.git_workflow(_history_event(f"git {sub} x", main_repo), root=main_repo)
+
+    assert reason is not None
+    assert f"`git {sub}`" in reason
+    assert "worktree" in reason
+
+
+@pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)
+def test_git_workflow_blocks_history_subcommand_on_protected_branch(
+    tmp_path: Path, sub: str
+) -> None:
+    main_repo, _, wt_main, _ = _setup_worktree_fixture(tmp_path)
+
+    reason = guards.git_workflow(_history_event(f"git {sub} x", wt_main), root=main_repo)
+
+    assert reason is not None
+    assert f"`git {sub}` on branch `main` is blocked" in reason
+
+
+@pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)
+def test_git_workflow_allows_history_subcommand_in_feature_worktree(
+    tmp_path: Path, sub: str
+) -> None:
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+
+    assert guards.git_workflow(_history_event(f"git {sub} x", wt_feat), root=main_repo) is None
+
+
+@pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)
+def test_git_workflow_blocks_history_subcommand_via_chained_cd(tmp_path: Path, sub: str) -> None:
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+    command = f'cd "{main_repo.as_posix()}" && git {sub} x'
+
+    reason = guards.git_workflow(_history_event(command, wt_feat), root=main_repo)
+
+    assert reason is not None
+    assert f"`git {sub}`" in reason
+
+
+@pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)
+def test_git_workflow_blocks_history_subcommand_via_git_dash_c(tmp_path: Path, sub: str) -> None:
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+    command = f'git -C "{main_repo}" {sub} x'
+
+    reason = guards.git_workflow(_history_event(command, wt_feat), root=main_repo)
+
+    assert reason is not None
+    assert f"`git {sub}`" in reason
+
+
+@pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)
+def test_git_workflow_blocks_history_subcommand_with_unresolved_directory(
+    tmp_path: Path, sub: str
+) -> None:
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+
+    reason = guards.git_workflow(_history_event(f"cd $X && git {sub} y", wt_feat), root=main_repo)
+
+    assert reason is not None
+    assert f"git {sub}" in reason
+    assert "statically" in reason
+
+
+@pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)
+@pytest.mark.parametrize("flags", ["--abort", "--quit", "--abort --quit"])
+def test_git_workflow_allows_history_exit_flags_in_main_checkout(
+    tmp_path: Path, sub: str, flags: str
+) -> None:
+    main_repo, _, _, _ = _setup_worktree_fixture(tmp_path)
+
+    assert (
+        guards.git_workflow(_history_event(f"git {sub} {flags}", main_repo), root=main_repo) is None
+    )
+
+
+@pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)
+@pytest.mark.parametrize("extra", ["x", "--no-ff", "-m msg"])
+def test_git_workflow_blocks_history_exit_flag_with_other_args(
+    tmp_path: Path, sub: str, extra: str
+) -> None:
+    main_repo, _, _, _ = _setup_worktree_fixture(tmp_path)
+
+    reason = guards.git_workflow(
+        _history_event(f"git {sub} --abort {extra}", main_repo), root=main_repo
+    )
+
+    assert reason is not None
+
+
+def test_git_workflow_allows_history_exit_flag_with_unresolved_directory(tmp_path: Path) -> None:
+    main_repo, wt_feat, _, _ = _setup_worktree_fixture(tmp_path)
+
+    event = _history_event("cd $X && git merge --abort", wt_feat)
+
+    assert guards.git_workflow(event, root=main_repo) is None
+
+
+@pytest.mark.parametrize("command", ["git status", "git fetch origin", "git log --oneline"])
+def test_git_workflow_allows_non_history_subcommands_in_main_checkout(
+    tmp_path: Path, command: str
+) -> None:
+    main_repo, _, _, _ = _setup_worktree_fixture(tmp_path)
+
+    assert guards.git_workflow(_history_event(command, main_repo), root=main_repo) is None
 
 
 @pytest.mark.parametrize(
