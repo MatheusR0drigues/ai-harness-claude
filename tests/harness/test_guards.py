@@ -1888,3 +1888,31 @@ def test_pr_confirmation_triggers_on_pr_creation(
     reason = guards.pr_confirmation(event)
 
     assert (reason is not None) is needs_confirm
+
+
+def test_safe_value_patterns_from_harness_toml_release_vault_keys_in_writes(
+    tmp_path: Path,
+) -> None:
+    write_core(tmp_path)
+    cfg = tmp_path / "harness.toml"
+    cfg.write_text('[secrets]\nsafe_value_patterns = ["databricks_[a-z0-9_]+"]\n', encoding="utf-8")
+    write = ("claude", "pre", "write_to_file", "write", ("a.py",))
+    vault = Event(*write, assignment("databricks_" + "moskit_key_name"))
+    real = Event(*write, assignment("unlisted" + "-value-1234"))
+
+    assert guards.secret_in_write(vault, config_path=cfg) is None
+    assert guards.secret_in_write(real, config_path=cfg)
+
+
+def test_safe_value_patterns_do_not_apply_to_tool_arguments(tmp_path: Path) -> None:
+    write_core(tmp_path)
+    cfg = tmp_path / "harness.toml"
+    cfg.write_text("[secrets]\nsafe_value_patterns = ['databricks_[a-z0-9_]+']\n", encoding="utf-8")
+    content = assignment("databricks_" + "moskit_key_name")
+    as_write = Event("claude", "pre", "write_to_file", "write", ("a.py",), content)
+    as_mcp = Event("claude", "pre", "mcp_chat_post", "other", (), content)
+    as_subagent = Event("claude", "pre", "invoke_subagent", "subagent", (), content)
+
+    assert guards.secret_in_write(as_write, config_path=cfg) is None
+    assert guards.secret_in_write(as_mcp, config_path=cfg)
+    assert guards.secret_in_write(as_subagent, config_path=cfg)
