@@ -81,6 +81,7 @@ QUOTES_RULE_APPLIES_TO_THIRD_PARTY = False  # Claude Code runs hooks without cmd
 # the table against the pack manifests.
 PACK_HOOK_COMMANDS: dict[str, tuple[str, ...]] = {
     "research-guard": ("python harness/packs/research-guard/scripts/research_guard.py",),
+    "terraform": ("python harness/packs/terraform/scripts/terraform_guard.py",),
 }
 KIT_COMMANDS: frozenset[str] = frozenset(
     {KIT_CLI_COMMAND.replace("<event>", cli_event) for cli_event in RENDERED_EVENTS.values()}

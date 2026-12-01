@@ -156,7 +156,10 @@ def test_pack_hooks_are_registered_without_double_quotes(tmp_path: Path) -> None
 
 @pytest.mark.parametrize(
     "packs",
-    [(), ("python", "node", "web-ui", "research-guard", "data-engineering", "bi-pbip")],
+    [
+        (),
+        ("python", "node", "web-ui", "research-guard", "data-engineering", "bi-pbip", "terraform"),
+    ],
 )
 def test_projected_repository_passes_check_structure(tmp_path: Path, packs: tuple[str]) -> None:
     target = make_target(tmp_path)
