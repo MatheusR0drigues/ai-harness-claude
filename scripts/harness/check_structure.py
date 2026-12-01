@@ -91,6 +91,7 @@ CLAUDE_AGENT_TOOLS: dict[str, frozenset[str]] = {
     "claude-architect": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
     "databricks-architect": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
     "github-architect": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
+    "azure-architect": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
     "powerbi-architect": frozenset(
         {
             "Read",
@@ -120,6 +121,7 @@ READ_ONLY_AGENTS = frozenset(
         "databricks-architect",
         "github-architect",
         "powerbi-architect",
+        "azure-architect",
     }
 )
 AUDITOR_AGENTS = frozenset({"code-reviewer", "security-auditor"})
