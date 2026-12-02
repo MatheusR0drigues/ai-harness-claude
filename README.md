@@ -1,6 +1,6 @@
 # ai-harness
 
-Fonte canônica do harness pessoal de engenharia de software para **Claude Code** (IDE e CLI/2.0).
+Fonte canônica do harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0).
 
 Este repositório consolida regras universais em PT-BR, skills de workflow, subagentes nativos, hooks de ciclo de vida, guardas de segurança e gates determinísticos em uma arquitetura híbrida composta por **Plugin Global** + **Kit Local por Repositório** (ADR-0012).
 
@@ -16,7 +16,7 @@ O `ai-harness` separa o que é **global para todas as conversas** do que é **es
 | Superfície | Origem no repo | Onde atua | O que entrega |
 | :--- | :--- | :--- | :--- |
 | **Plugin Global** | `plugin/` | `~/.claude/` | Regras universais em PT-BR, 32 skills (`spec-driven`, `spec-fast-track`, `review`, `fix-bug`, `write-tests`, `verify-app`, `harness-setup`, `create-specialist` e 24 skills de domínio), 10 subagentes nativos e scripts auxiliares (`check_secrets.py`, `validate_spec.py`). **Não** injeta hooks globais nem altera `mcp_config.json`. |
-| **Kit Local** | `scripts/harness/` + `harness/` | Cada repositório alvo via `cli.py init` | Hooks em `.claude/settings.json`, baseline obrigatório em `harness/core.toml`, guardas `PreToolUse`, contador de `Stop`, `check_tamper.py` + `harness/baseline.json`, runner `verify.py` e packs opt-in por stack. |
+| **Kit Local (Standalone)** | `scripts/harness/` + `harness/` + `plugin/` | Cada repositório alvo via `cli.py init` | Projeta o Core Bundle (`4` regras, `5` subagentes, `10` skills) e `skills`/`agents` dos packs em `<alvo>/.claude/`, hooks em `.claude/settings.json`, `harness/core.toml`, `check_tamper.py` + `harness/baseline.json` e runner `verify.py`. |
 
 Essa separação evita que hooks de código rodem em workspaces sem `scripts/harness/` e elimina sincronização automática entre múltiplos repositórios por CI ou GitHub App (o fluxo legado `propagate.yml` foi substituído por projeção explícita via `cli.py init`).
 
@@ -31,7 +31,7 @@ Essa separação evita que hooks de código rodem em workspaces sem `scripts/har
 | `harness/core.toml` | Baseline obrigatório com os `required_gates` e `required_guards` mesclados antes do `harness.toml` de cada projeto ([ADR-0011](docs/adr/0011-split-core-and-project-config.md)). |
 | `harness/baseline.json` | Hashes SHA-256 (LF) dos arquivos protegidos do kit para detecção de adulteração ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)). |
 | `harness/templates/` | Templates limpos usados pelo `init.py` para inicializar novos projetos (`CLAUDE.md`, `harness.toml`, `settings.claude.json`, regras e `anti-patterns.md`). |
-| `harness/packs/` | Packs opt-in por stack: `python`, `node`, `web-ui`, `research-guard`, `data-engineering`, `bi-pbip` e `terraform`. |
+| `harness/packs/` | Packs opt-in por stack: `python`, `node`, `web-ui`, `research-guard`, `data-engineering`, `bi-pbip`, `terraform`, `ai-engineering` e `github`. |
 | `.claude/settings.json` | Configuração de hooks ativa protegendo o próprio `ai-harness` (`CWD = raiz`, comando do kit ancorado em `${CLAUDE_PROJECT_DIR}` per ADR-0033). |
 | `docs/` | Decisões arquiteturais (`docs/adr/`), [guia de setup](docs/agent-setup.md), [princípios](docs/harness-principles.md) e [modelo de ameaças](docs/llm-threat-model.md). |
 | `tests/` | Suíte determinística (`tests/harness/`) e fixtures de payloads/specs (`tests/fixtures/`), sem rede real, relógio real ou `sleep`. |
@@ -40,9 +40,9 @@ Essa separação evita que hooks de código rodem em workspaces sem `scripts/har
 
 ## Guia rápido de uso
 
-### 1. Instalar o Plugin Global no Claude Code (`cli.py install-global`)
+### 1. (Opcional) Instalar o Plugin Global no Claude Code (`cli.py install-global`)
 
-Na raiz do repositório clonado, simule e instale o bundle global em `~/.claude/` fora da sessão do agente usando o instalador oficial (que respeita `plugin/plugin.json` e `.claude-plugin/plugin.json`, preservando customizações sem `--force`):
+O `cli.py init` opera em modo **100% standalone** e **não exige** instalação global prévia em `~/.claude/`. Caso queira também disponibilizar o bundle globalmente para o usuário fora da sessão do agente, simule e instale usando `install-global` (que respeita `plugin/plugin.json` e `.claude-plugin/plugin.json`, preservando customizações sem `--force`):
 
 ```powershell
 # Simular sem gravar arquivos em ~/.claude/
@@ -68,7 +68,7 @@ python scripts\harness\cli.py init --target <caminho-do-projeto> --packs python 
 ```
 
 O `init.py` separa estritamente dois grupos de arquivos no repositório de destino (`<alvo>`):
-- **`kit-owned` (atualizáveis com `--force`; conflito aborta sem `--force`):** `scripts/harness/`, `harness/core.toml`, `harness/baseline.json`, `.claude/settings.json`, pastas de packs instalados em `harness/packs/` e regras dos packs gravadas em `<alvo>/.claude/rules/`.
+- **`kit-owned` (atualizáveis com `--force`; conflito aborta sem `--force`):** `scripts/harness/`, `harness/core.toml`, `harness/baseline.json`, `.claude/settings.json`, Core Bundle (`<alvo>/.claude/rules/`, `<alvo>/.claude/agents/`, `<alvo>/.claude/skills/`), pastas de packs em `harness/packs/` e regras/skills/agentes dos packs gravados em `<alvo>/.claude/`.
 - **`project-owned` (criados uma vez a partir de `harness/templates/` e nunca sobrescritos, nem com `--force`):** `CLAUDE.md`, `harness.toml`, `<alvo>/.claude/rules/{product,tech,structure,anti-patterns}.md`, `docs/adr/0000-template.md` e `<alvo>/docs/links.txt` (quando `research-guard` está selecionado).
 
 ### 3. Desenvolver e verificar dentro deste repositório
@@ -123,6 +123,8 @@ uv sync
 | `research-guard` | `research-policy.md` | Hook `PreToolUse` (`research_guard.py`) restringindo busca e leitura web a `docs/` e sites autorizados em `<alvo>/docs/links.txt` (modelo em `harness/templates/links.txt`). |
 | `data-engineering` | `data-engineering.md` | `spark-antipatterns` (AST PySpark/Delta). |
 | `bi-pbip` | `bi-pbip.md` | `pbip-sanity` (indentação TMDL e proteção contra PII em filtros JSON). |
+| `ai-engineering` | Regras/skills `mcp-governance`, `secure-rag-design`, `create-specialist` + `claude-architect` | Sem gates próprios; governança MCP e RAG seguro. |
+| `github` | Skill `pipeline-ci-cd` + `github-architect` | Sem gates próprios; fluxos GitHub com OIDC e Actions fixadas por SHA. |
 | `terraform` | `terraform.md` | `terraform-sanity` (análise estática `.tf`) e hook `PreToolUse` (`terraform_guard.py`) contra comandos mutantes e leitura de `.tfstate`/`.tfvars`. |
 
 ---

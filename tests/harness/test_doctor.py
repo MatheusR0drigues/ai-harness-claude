@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import doctor
+import init
 import pytest
 from config import Gate, HarnessConfig
 from config_fixtures import write_core, write_pack
@@ -171,6 +172,7 @@ def test_hooks_file_is_checked(tmp_path: Path) -> None:
 
 def test_run_checks_passes_on_a_healthy_repository(tmp_path: Path) -> None:
     path = write_repo(tmp_path, UV_GATES)
+    write_core_bundle(tmp_path)
     runner = FakeRunner()
 
     checks = doctor.run_checks(
@@ -183,9 +185,11 @@ def test_run_checks_passes_on_a_healthy_repository(tmp_path: Path) -> None:
     )
 
     assert [check.name for check in checks] == [
+        "kit-version",
         "python",
         "config",
         "hooks",
+        "core-bundle",
         "local-agents",
         "executable:uv",
         "uv",
@@ -193,7 +197,10 @@ def test_run_checks_passes_on_a_healthy_repository(tmp_path: Path) -> None:
         "ruff",
     ]
     assert all(check.ok for check in checks)
-    assert checks[1].detail == "harness/core.toml + harness.toml loaded (1 gate(s), packs: none)"
+    assert (
+        by_name(checks)["config"].detail
+        == "harness/core.toml + harness.toml loaded (1 gate(s), packs: none)"
+    )
 
 
 def test_enabled_pack_must_be_installed(tmp_path: Path) -> None:
@@ -263,6 +270,7 @@ def test_main_passes_on_a_healthy_repository(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = write_repo(tmp_path)
+    write_core_bundle(tmp_path)
 
     code = doctor.main([], runner=FakeRunner(), which=only_uv, root=tmp_path, config_path=path)
 
@@ -290,16 +298,18 @@ def test_local_agents_check_pass_and_fail(tmp_path: Path) -> None:
 
     agents_dir = tmp_path / ".claude" / "agents"
     agents_dir.mkdir(parents=True)
-    (agents_dir / "researcher.md").write_text("---\nname: researcher\n---\n", encoding="utf-8")
+    (agents_dir / "claude-architect.md").write_text(
+        "---\nname: claude-architect\n---\n", encoding="utf-8"
+    )
 
     failing = doctor.check_local_agents(tmp_path)
     assert failing.ok is False
     assert failing.name == "local-agents"
-    assert "researcher" in failing.detail
+    assert "claude-architect" in failing.detail
     assert "allow_override" in failing.hint
 
     (tmp_path / "harness.toml").write_text(
-        '[agents]\nallow_override = ["researcher"]\n', encoding="utf-8"
+        '[agents]\nallow_override = ["claude-architect"]\n', encoding="utf-8"
     )
     overridden = doctor.check_local_agents(tmp_path)
     assert overridden.ok is True
@@ -308,6 +318,22 @@ def test_local_agents_check_pass_and_fail(tmp_path: Path) -> None:
     reserved = doctor.check_local_agents(tmp_path)
     assert reserved.ok is False
     assert "self" in reserved.detail
+
+
+def write_core_bundle(root: Path) -> None:
+    """Create the standalone Core Bundle files under `.claude/`."""
+    for rule in init.CORE_RULES:
+        path = root / ".claude" / "rules" / rule
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# rule\n", encoding="utf-8")
+    for agent in init.CORE_AGENTS:
+        path = root / ".claude" / "agents" / f"{agent}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\nname: {agent}\n---\n# {agent}\n", encoding="utf-8")
+    for skill in init.CORE_SKILLS:
+        path = root / ".claude" / "skills" / skill / "SKILL.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\nname: {skill}\ndescription: {'d' * 40}\n---\n", encoding="utf-8")
 
 
 def test_main_external_repo_root_and_config_passes_without_local_hooks(
@@ -327,4 +353,87 @@ def test_main_external_repo_root_and_config_passes_without_local_hooks(
     out = capsys.readouterr().out
     assert code == 0
     assert "[PASS] hooks: external mode" in out
+    assert out.splitlines()[-1] == "DOCTOR PASSED"
+
+
+def test_doctor_validates_core_bundle_and_pack_items_standalone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty_home = tmp_path / "no-home"
+    monkeypatch.setenv("HOME", str(empty_home))
+    monkeypatch.setenv("USERPROFILE", str(empty_home))
+
+    repo = tmp_path / "repo"
+    path = write_repo(repo, '[packs]\nenabled = ["data-engineering"]\n')
+    write_core_bundle(repo)
+    write_pack(
+        repo,
+        "data-engineering",
+        'skills = ["medallion-lakeflow"]\nagents = ["databricks-architect"]\n',
+    )
+    skill_file = repo / ".claude" / "skills" / "medallion-lakeflow" / "SKILL.md"
+    skill_file.parent.mkdir(parents=True, exist_ok=True)
+    skill_file.write_text(
+        f"---\nname: medallion-lakeflow\ndescription: {'d' * 40}\n---\n", encoding="utf-8"
+    )
+    agent_file = repo / ".claude" / "agents" / "databricks-architect.md"
+    agent_file.write_text("---\nname: databricks-architect\n---\n", encoding="utf-8")
+
+    core_ok = doctor.check_core_bundle(repo)
+    assert core_ok.name == "core-bundle"
+    assert core_ok.ok is True
+
+    pack_ok = by_name(doctor.check_packs(repo, ("data-engineering",)))["pack:data-engineering"]
+    assert pack_ok.ok is True
+
+    checks = by_name(
+        doctor.run_checks(runner=FakeRunner(), which=only_uv, root=repo, config_path=path)
+    )
+    assert checks["core-bundle"].ok is True
+    assert checks["pack:data-engineering"].ok is True
+
+    # Missing Core Bundle rule, agent or skill fails core-bundle check
+    (repo / ".claude" / "rules" / "ai-security.md").unlink()
+    (repo / ".claude" / "agents" / "implementer.md").unlink()
+    (repo / ".claude" / "skills" / "spec-driven" / "SKILL.md").unlink()
+    core_fail = doctor.check_core_bundle(repo)
+    assert core_fail.name == "core-bundle"
+    assert core_fail.ok is False
+    assert "ai-security.md" in core_fail.detail
+    assert "implementer" in core_fail.detail
+    assert "spec-driven" in core_fail.detail
+
+    # Missing pack skill or agent fails pack check even when pack.toml exists
+    write_core_bundle(repo)
+    skill_file.unlink()
+    agent_file.unlink()
+    pack_fail = by_name(doctor.check_packs(repo, ("data-engineering",)))["pack:data-engineering"]
+    assert pack_fail.ok is False
+    assert "medallion-lakeflow" in pack_fail.detail
+    assert "databricks-architect" in pack_fail.detail
+
+
+def test_doctor_reports_version_0_4_0_and_exits_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty_home = tmp_path / "no-home"
+    monkeypatch.setenv("HOME", str(empty_home))
+    monkeypatch.setenv("USERPROFILE", str(empty_home))
+
+    assert doctor.KIT_VERSION == "0.4.0"
+    assert doctor.check_version() == doctor.Check(
+        "kit-version", True, "ai-harness 0.4.0 (standalone)"
+    )
+
+    repo = tmp_path / "repo"
+    path = write_repo(repo)
+    write_core_bundle(repo)
+
+    code = doctor.main([], runner=FakeRunner(), which=only_uv, root=repo, config_path=path)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "0.4.0" in out
+    assert "[PASS] kit-version: ai-harness 0.4.0 (standalone)" in out
+    assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"

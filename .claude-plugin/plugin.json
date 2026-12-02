@@ -1,5 +1,5 @@
 {
   "name": "ai-harness",
-  "version": "0.3.0",
-  "description": "Claude Code personal engineering harness, global plugin bundle, and kit."
+  "version": "0.4.0",
+  "description": "Claude Code engineering harness, standalone local kit, and plugin bundle."
 }

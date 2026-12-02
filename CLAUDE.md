@@ -5,7 +5,7 @@ Este arquivo é um mapa enxuto (alvo de 150 linhas; `scripts/harness/check_struc
 
 ## Projeto
 
-`ai-harness` é a fonte canônica do harness pessoal de engenharia para o Claude Code. Ele produz duas superfícies:
+`ai-harness` é a fonte canônica do harness de engenharia de software open source para o Claude Code. Ele produz duas superfícies:
 
 - **Plugin global** (`plugin/`): regras universais em PT-BR, skills de workflow e subagentes nativos. O plugin é empacotado aqui e só será instalado no diretório global do Claude Code na Etapa 4.
 - **Kit local** (`scripts/harness/`, `harness/` e `harness/packs/`): runtime de hooks, guardas e gates que `python scripts/harness/cli.py init` projeta em repositórios de projeto.

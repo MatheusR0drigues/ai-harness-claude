@@ -118,7 +118,6 @@ SKILLS = (
     "create-specialist",
     "verify-app",
     "pr-via-rest-api",
-    "ata-para-cartoes",
     "git-worktree-flow",
     "terraform-iac",
     "entra-fabric-oidc",
@@ -1165,6 +1164,23 @@ def test_context_templates_mistakes_row_offers_both_options() -> None:
 
     assert len(rows) == 1, rows
     assert missing_terms(rows[0], REGISTRY_TERMS["6.11"]) == []
+
+
+def test_personal_skill_is_removed() -> None:
+    """Requisito 5.1: removed personal skill must not exist in plugin/skills/."""
+    skill_name = "ata" + "-para-cartoes"
+    assert not (PLUGIN / "skills" / skill_name).exists()
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    ["CLAUDE.md", "README.md", "pyproject.toml", "plugin/plugin.json"],
+)
+@pytest.mark.parametrize("term", ["harness " + "pessoal", "personal engineering " + "harness"])
+def test_public_docs_and_manifests_omit_personal_terms(rel_path: str, term: str) -> None:
+    """Requisito 5.2: docs and manifests use neutral open-source descriptions."""
+    text = (ROOT / rel_path).read_text(encoding="utf-8").lower()
+    assert term not in text, f"{rel_path} must not contain `{term}`"
 
 
 def test_terraform_iac_skill_covers_required_safeguards() -> None:

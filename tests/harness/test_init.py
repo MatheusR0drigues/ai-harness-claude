@@ -1,6 +1,8 @@
 """Tests for the local kit installer (scripts/harness/init.py, `cli.py init`)."""
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -74,6 +76,14 @@ def test_init_projects_exactly_the_kit_and_no_repository_history(tmp_path: Path)
         "harness/baseline.json",
         ".claude/settings.json",
         *PROJECT_OWNED,
+    }
+    expected |= {f".claude/rules/{name}" for name in CORE_RULE_FILES}
+    expected |= {f".claude/agents/{name}" for name in CORE_AGENT_FILES}
+    expected |= {
+        f".claude/skills/{skill}/{p.relative_to(SOURCE / 'plugin' / 'skills' / skill).as_posix()}"
+        for skill in CORE_SKILL_DIRS
+        for p in (SOURCE / "plugin" / "skills" / skill).rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}
     }
     assert files_under(target) == expected
     cfg = config.load(target / "harness.toml")
@@ -324,3 +334,357 @@ def test_cli_dispatches_init(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     assert cli.main(["init", "--target", str(target), "--dry-run"]) == 0
 
     assert "HARNESS INIT (dry-run" in capsys.readouterr().out
+
+
+def snapshot(root: Path) -> dict[str, bytes]:
+    return {relative: (root / relative).read_bytes() for relative in files_under(root)}
+
+
+# [init] skip_templates (Requisito 8, specs/kit-adoption-compat).
+RULE_FILES = {
+    "anti-patterns": ".claude/rules/anti-patterns.md",
+    "product": ".claude/rules/product.md",
+    "structure": ".claude/rules/structure.md",
+    "tech": ".claude/rules/tech.md",
+}
+
+
+def report_lines(out: str) -> set[str]:
+    return {line.strip() for line in out.splitlines()}
+
+
+@pytest.mark.parametrize(
+    ("args", "written"), [((), True), (("--dry-run",), False)], ids=["apply", "dry-run"]
+)
+def test_init_skips_templates(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: tuple[str, ...], written: bool
+) -> None:
+    target = make_target(tmp_path)
+    (target / "harness.toml").write_text(
+        '[init]\nskip_templates = ["product", "tech"]\n', encoding="utf-8"
+    )
+
+    assert run_init(target, *args) == 0
+
+    lines = report_lines(capsys.readouterr().out)
+    assert f"skipped: {RULE_FILES['product']}" in lines
+    assert f"skipped: {RULE_FILES['tech']}" in lines
+    assert not (target / RULE_FILES["product"]).exists()
+    assert not (target / RULE_FILES["tech"]).exists()
+    assert f"create: {RULE_FILES['structure']}" in lines
+    assert f"create: {RULE_FILES['anti-patterns']}" in lines
+    assert (target / RULE_FILES["structure"]).is_file() is written
+    assert (target / RULE_FILES["anti-patterns"]).is_file() is written
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [{"harness.toml": '[project]\nname = "x"\n'}, {"harness.toml": "[init]\n"}, {}],
+    ids=["init-table-absent", "skip-key-absent", "no-harness-toml"],
+)
+def test_init_without_skip_templates_behaves_as_before(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], seed: dict[str, str]
+) -> None:
+    target = make_target(tmp_path)
+    for relative, text in seed.items():
+        (target / relative).write_text(text, encoding="utf-8")
+
+    assert run_init(target) == 0
+
+    out = capsys.readouterr().out
+    lines = report_lines(out)
+    assert "skipped:" not in out
+    for name, relative in RULE_FILES.items():
+        assert f"create: {relative}" in lines
+        template = SOURCE / "harness" / "templates" / f"{name}.md"
+        assert (target / relative).read_bytes() == template.read_bytes()
+
+
+def test_init_fails_on_invalid_skip_templates(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = make_target(tmp_path)
+    (target / "harness.toml").write_text(
+        '[init]\nskip_templates = ["product", "AGENTS"]\n', encoding="utf-8"
+    )
+    before = snapshot(target)
+
+    assert run_init(target) == 1
+
+    failures = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("HARNESS INIT FAILED: [init] skip_templates")
+    ]
+    assert any("`AGENTS`" in line for line in failures)
+    assert snapshot(target) == before
+
+
+def test_init_fails_on_invalid_target_toml(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = make_target(tmp_path)
+    (target / "harness.toml").write_text("[init\nskip_templates = \n", encoding="utf-8")
+    before = snapshot(target)
+
+    assert run_init(target) == 1
+
+    out = capsys.readouterr().out
+    assert any(
+        line.startswith("HARNESS INIT FAILED: harness.toml is not valid TOML (")
+        for line in out.splitlines()
+    )
+    assert snapshot(target) == before
+
+
+CORE_RULE_FILES = frozenset({"security.md", "ai-security.md", "behavior.md", "testing.md"})
+PROJECT_RULE_FILES = frozenset({"anti-patterns.md", "product.md", "structure.md", "tech.md"})
+CORE_AGENT_FILES = frozenset(
+    {
+        "researcher.md",
+        "planner.md",
+        "implementer.md",
+        "code-reviewer.md",
+        "security-auditor.md",
+    }
+)
+CORE_SKILL_DIRS = frozenset(
+    {
+        "spec-fast-track",
+        "spec-driven",
+        "review",
+        "fix-bug",
+        "write-tests",
+        "verify-app",
+        "harness-setup",
+        "git-worktree-flow",
+        "repo-map",
+        "pr-impact-analysis",
+    }
+)
+
+
+def test_init_standalone_has_no_global_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+    target = make_target(tmp_path)
+
+    assert run_init(target, "--mode", "hybrid") == 1
+    assert "unknown argument `--mode`" in capsys.readouterr().out
+    assert files_under(target) == set()
+
+    assert run_init(target) == 0
+    assert (target / ".claude" / "rules" / "security.md").is_file()
+    assert (target / ".claude" / "agents" / "researcher.md").is_file()
+    assert (target / ".claude" / "skills" / "spec-driven" / "SKILL.md").is_file()
+    assert not (fake_home / ".gemini").exists()
+    assert not (fake_home / ".claude").exists()
+
+
+def test_init_projects_exact_core_bundle(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target) == 0
+
+    rules_dir = target / ".claude" / "rules"
+    agents_dir = target / ".claude" / "agents"
+    skills_dir = target / ".claude" / "skills"
+    assert {p.name for p in rules_dir.iterdir() if p.is_file()} == (
+        CORE_RULE_FILES | PROJECT_RULE_FILES
+    )
+    assert not (rules_dir / "CLAUDE.md").exists()
+    assert {p.name for p in agents_dir.iterdir() if p.is_file()} == CORE_AGENT_FILES
+    assert {p.name for p in skills_dir.iterdir() if p.is_dir()} == CORE_SKILL_DIRS
+
+    for rule in CORE_RULE_FILES:
+        assert (rules_dir / rule).read_bytes() == (SOURCE / "plugin" / "rules" / rule).read_bytes()
+    for agent_file in CORE_AGENT_FILES:
+        assert (agents_dir / agent_file).read_bytes() == (
+            SOURCE / "plugin" / "agents" / agent_file
+        ).read_bytes()
+    for skill in CORE_SKILL_DIRS:
+        expected_files = {
+            p.relative_to(SOURCE / "plugin" / "skills" / skill).as_posix()
+            for p in (SOURCE / "plugin" / "skills" / skill).rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}
+        }
+        actual_files = {
+            p.relative_to(skills_dir / skill).as_posix()
+            for p in (skills_dir / skill).rglob("*")
+            if p.is_file()
+        }
+        assert actual_files == expected_files
+        for rel in expected_files:
+            assert (skills_dir / skill / rel).read_bytes() == (
+                SOURCE / "plugin" / "skills" / skill / rel
+            ).read_bytes()
+
+
+def test_init_preserves_adr0016_layers(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target) == 0
+
+    assert (
+        check_structure.parse_front_matter((target / "CLAUDE.md").read_text(encoding="utf-8"))
+        is None
+    )
+    for rule in ("security.md", "ai-security.md", "behavior.md"):
+        assert (
+            check_structure.parse_front_matter(
+                (target / ".claude" / "rules" / rule).read_text(encoding="utf-8")
+            )
+            is None
+        )
+
+    testing_meta = check_structure.parse_front_matter(
+        (target / ".claude" / "rules" / "testing.md").read_text(encoding="utf-8")
+    )
+    assert testing_meta is not None
+    assert isinstance(testing_meta.get("paths"), list) and testing_meta["paths"]
+
+    for skill in CORE_SKILL_DIRS:
+        skill_meta = check_structure.parse_front_matter(
+            (target / ".claude" / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+        )
+        assert skill_meta is not None
+        assert skill_meta.get("name") == skill
+
+    for agent_file in CORE_AGENT_FILES:
+        agent_meta = check_structure.parse_front_matter(
+            (target / ".claude" / "agents" / agent_file).read_text(encoding="utf-8")
+        )
+        assert agent_meta is not None
+        assert agent_meta.get("model") in {"haiku", "sonnet", "inherit"}
+        assert agent_meta.get("tools")
+        assert "subagent" not in agent_meta
+        assert "mainAgent" not in agent_meta
+
+
+def test_init_force_overwrites_kit_owned_and_keeps_project_owned(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+    assert run_init(target, "--packs", "bi-pbip") == 0
+
+    kit_owned_paths = (
+        ".claude/rules/security.md",
+        ".claude/agents/researcher.md",
+        ".claude/skills/spec-driven/SKILL.md",
+        ".claude/skills/powerbi-pbip-tmdl/SKILL.md",
+        ".claude/agents/powerbi-architect.md",
+    )
+    for rel in kit_owned_paths:
+        (target / rel).write_text("# local override\n", encoding="utf-8")
+
+    project_edits = {
+        "CLAUDE.md": "# Contrato local\n",
+        "harness.toml": '[project]\nname = "custom"\n',
+        ".claude/rules/product.md": "---\ntrigger: always_on\n---\n# Produto local\n",
+        ".claude/rules/tech.md": "---\ntrigger: always_on\n---\n# Tech local\n",
+        ".claude/rules/structure.md": "---\ntrigger: always_on\n---\n# Estrutura local\n",
+        ".claude/rules/anti-patterns.md": "---\ntrigger: always_on\n---\n# Erros locais\n",
+    }
+    for rel, content in project_edits.items():
+        (target / rel).write_text(content, encoding="utf-8")
+
+    assert run_init(target, "--packs", "bi-pbip") == 1
+    assert run_init(target, "--packs", "bi-pbip", "--force") == 0
+
+    expected_sources = {
+        ".claude/rules/security.md": SOURCE / "plugin" / "rules" / "security.md",
+        ".claude/agents/researcher.md": SOURCE / "plugin" / "agents" / "researcher.md",
+        ".claude/skills/spec-driven/SKILL.md": (
+            SOURCE / "plugin" / "skills" / "spec-driven" / "SKILL.md"
+        ),
+        ".claude/skills/powerbi-pbip-tmdl/SKILL.md": (
+            SOURCE / "plugin" / "skills" / "powerbi-pbip-tmdl" / "SKILL.md"
+        ),
+        ".claude/agents/powerbi-architect.md": (
+            SOURCE / "plugin" / "agents" / "powerbi-architect.md"
+        ),
+    }
+    for rel, src_path in expected_sources.items():
+        assert (target / rel).read_bytes() == src_path.read_bytes()
+
+    for rel, content in project_edits.items():
+        assert (target / rel).read_text(encoding="utf-8") == content
+
+
+@pytest.mark.parametrize(
+    ("packs", "shared_skill", "expected_agents"),
+    [
+        (
+            ("bi-pbip", "web-ui"),
+            "dataviz-accessibility-darkmode",
+            ("powerbi-architect.md",),
+        ),
+        (
+            ("data-engineering", "github"),
+            "pipeline-ci-cd",
+            ("databricks-architect.md", "github-architect.md"),
+        ),
+    ],
+    ids=["bi-pbip+web-ui", "data-engineering+github"],
+)
+def test_init_deduplicates_shared_pack_skills(
+    tmp_path: Path,
+    packs: tuple[str, ...],
+    shared_skill: str,
+    expected_agents: tuple[str, ...],
+) -> None:
+    target = make_target(tmp_path)
+
+    actions = init.plan(SOURCE, init.Options(target=target, packs=packs))
+    paths = [action.path for action in actions]
+    shared_path = f".claude/skills/{shared_skill}/SKILL.md"
+    assert len(paths) == len(set(paths))
+    assert paths.count(shared_path) == 1
+
+    assert run_init(target, "--packs", ",".join(packs)) == 0
+    assert (target / shared_path).read_bytes() == (
+        SOURCE / "plugin" / "skills" / shared_skill / "SKILL.md"
+    ).read_bytes()
+    for agent_name in expected_agents:
+        assert (target / ".claude" / "agents" / agent_name).read_bytes() == (
+            SOURCE / "plugin" / "agents" / agent_name
+        ).read_bytes()
+
+
+def test_init_rejects_symlink_escape_in_plugin_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source"
+    shutil.copytree(SOURCE / "scripts" / "harness", source / "scripts" / "harness")
+    shutil.copytree(SOURCE / "harness", source / "harness")
+    shutil.copytree(SOURCE / "plugin", source / "plugin")
+    (source / "docs" / "adr").mkdir(parents=True)
+    shutil.copy2(SOURCE / init.ADR_TEMPLATE, source / init.ADR_TEMPLATE)
+
+    escape_file = source / "plugin" / "skills" / "spec-fast-track" / "escape.md"
+    escape_file.write_text("# escaped\n", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside secret\n", encoding="utf-8")
+
+    orig_is_symlink = Path.is_symlink
+    orig_islink = os.path.islink
+    orig_resolve = Path.resolve
+
+    def fake_is_symlink(self: Path) -> bool:
+        return self == escape_file or orig_is_symlink(self)
+
+    def fake_islink(path: str | os.PathLike[str]) -> bool:
+        return Path(path) == escape_file or orig_islink(path)
+
+    def fake_resolve(self: Path, strict: bool = False) -> Path:
+        return outside if self == escape_file else orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "is_symlink", fake_is_symlink)
+    monkeypatch.setattr(os.path, "islink", fake_islink)
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
+
+    target = make_target(tmp_path)
+    with pytest.raises(init.InitError, match=r"(?i)symlink|outside|escape"):
+        init.plan(source, init.Options(target=target))
+    assert files_under(target) == set()

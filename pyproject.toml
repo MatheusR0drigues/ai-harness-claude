@@ -1,7 +1,7 @@
 [project]
 name = "ai-harness"
-version = "0.3.0"
-description = "Claude Code personal engineering harness (derived from ai-harness)"
+version = "0.4.0"
+description = "Claude Code engineering harness (derived from ai-harness)"
 requires-python = ">=3.11"
 dependencies = []
 
