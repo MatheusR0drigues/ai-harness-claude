@@ -1556,8 +1556,10 @@ def _setup_worktree_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     return main_repo, wt_feat, wt_main, outside
 
 
-@pytest.mark.parametrize("branch", ["main", "feat/x"])
-def test_git_workflow_blocks_write_in_main_checkout(tmp_path: Path, branch: str) -> None:
+@pytest.mark.parametrize("branch", ["main", "master"])
+def test_git_workflow_blocks_write_in_main_checkout_on_protected_branch(
+    tmp_path: Path, branch: str
+) -> None:
     main_repo, _, _, _ = _setup_worktree_fixture(tmp_path)
     (main_repo / ".git" / "HEAD").write_text(f"ref: refs/heads/{branch}\n", encoding="utf-8")
     event = Event(
@@ -1573,7 +1575,148 @@ def test_git_workflow_blocks_write_in_main_checkout(tmp_path: Path, branch: str)
     reason = guards.git_workflow(event, root=main_repo)
 
     assert reason is not None
-    assert "worktree" in reason
+    assert f"edits on branch `{branch}` are blocked" in reason
+
+
+def _main_checkout_on_feature_branch(tmp_path: Path) -> Path:
+    main_repo, _, _, _ = _setup_worktree_fixture(tmp_path)
+    (main_repo / ".git" / "HEAD").write_text("ref: refs/heads/feat/y\n", encoding="utf-8")
+    return main_repo
+
+
+def test_git_workflow_allows_write_in_main_checkout_on_feature_branch(tmp_path: Path) -> None:
+    main_repo = _main_checkout_on_feature_branch(tmp_path)
+    event = Event(
+        agent="claude",
+        event="pre",
+        kind="write",
+        tool="Write",
+        paths=(str(main_repo / "foo.py"),),
+        content="x = 1\n",
+        cwd=str(main_repo),
+    )
+
+    assert guards.git_workflow(event, root=main_repo) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'git commit -m "msg"',
+        "git merge x",
+        "git pull x",
+        "git rebase x",
+        "git cherry-pick x",
+        "git revert x",
+        "git am x",
+    ],
+)
+def test_git_workflow_allows_commit_and_history_in_main_checkout_on_feature_branch(
+    tmp_path: Path, command: str
+) -> None:
+    main_repo = _main_checkout_on_feature_branch(tmp_path)
+    event = Event(
+        agent="claude",
+        event="pre",
+        kind="shell",
+        tool="run_command",
+        command=command,
+        cwd=str(main_repo),
+    )
+
+    assert guards.git_workflow(event, root=main_repo) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "blocked"),
+    [
+        ("git push", False),
+        ("git push origin HEAD", False),
+        ("git push -u origin feat/y", False),
+        ("git push origin main", True),
+        ("git push origin HEAD:main", True),
+    ],
+)
+def test_git_workflow_push_policy_in_main_checkout_on_feature_branch(
+    tmp_path: Path, command: str, blocked: bool
+) -> None:
+    main_repo = _main_checkout_on_feature_branch(tmp_path)
+    event = Event(
+        agent="claude",
+        event="pre",
+        kind="shell",
+        tool="run_command",
+        command=command,
+        cwd=str(main_repo),
+    )
+
+    assert (guards.git_workflow(event, root=main_repo) is not None) is blocked
+
+
+@pytest.mark.parametrize(
+    ("command", "blocked"),
+    [
+        # The branch read from HEAD is stale once the same command line switches branch.
+        ("git switch main && git commit -m x", True),
+        ("git checkout main; git merge feat/y", True),
+        ("git checkout master && git commit -am x && git push origin HEAD", True),
+        ("git switch -C main && git push", True),
+        ("git switch $B && git commit -m x", True),
+        ("git checkout - && git commit -m x", True),
+        ("git switch main && git status", False),
+        ("git switch -c feat/z && git commit -m x", False),
+        ("git checkout -b feat/z origin/main && git commit -m x", False),
+        ("git checkout -- main.py && git commit -m x", False),
+    ],
+)
+def test_git_workflow_blocks_switch_to_protected_branch_in_same_command(
+    tmp_path: Path, command: str, blocked: bool
+) -> None:
+    main_repo = _main_checkout_on_feature_branch(tmp_path)
+    event = Event(
+        agent="claude",
+        event="pre",
+        kind="shell",
+        tool="run_command",
+        command=command,
+        cwd=str(main_repo),
+    )
+
+    assert (guards.git_workflow(event, root=main_repo) is not None) is blocked
+
+
+@pytest.mark.parametrize(("branch", "blocked"), [("feat/z", False), ("main", True)])
+def test_git_workflow_nested_agent_worktree_uses_its_own_branch(
+    tmp_path: Path, branch: str, blocked: bool
+) -> None:
+    # Claude Code opens worktrees under `<repo>/.claude/worktrees/`; the checkout stays on main.
+    main_repo, _, _, _ = _setup_worktree_fixture(tmp_path)
+    admin = main_repo / ".git" / "worktrees" / "nested"
+    admin.mkdir(parents=True)
+    (admin / "HEAD").write_text(f"ref: refs/heads/{branch}\n", encoding="utf-8")
+    nested = main_repo / ".claude" / "worktrees" / "nested"
+    nested.mkdir(parents=True)
+    (nested / ".git").write_text(f"gitdir: {admin}\n", encoding="utf-8")
+    write = Event(
+        agent="claude",
+        event="pre",
+        kind="write",
+        tool="Write",
+        paths=(str(nested / "foo.py"),),
+        content="x = 1\n",
+        cwd=str(nested),
+    )
+    shell = Event(
+        agent="claude",
+        event="pre",
+        kind="shell",
+        tool="Bash",
+        command="git commit -m x && git push",
+        cwd=str(nested),
+    )
+
+    assert (guards.git_workflow(write, root=main_repo) is not None) is blocked
+    assert (guards.git_workflow(shell, root=main_repo) is not None) is blocked
 
 
 def test_git_workflow_allows_write_in_linked_feature_worktree(tmp_path: Path) -> None:
@@ -1685,6 +1828,7 @@ def test_git_workflow_respects_git_dash_c_on_commit(tmp_path: Path) -> None:
         ("wt_feat", "git push origin refs/heads/main", True),
         ("wt_main", "git push", True),
         ("main", "git push", True),
+        ("main", "git push origin HEAD", True),
         ("wt_feat", "git push -u origin feat/x", False),
     ],
 )
@@ -1834,7 +1978,7 @@ def test_git_workflow_chained_cd_blocks_through_dispatcher(tmp_path: Path) -> No
 
     response = hook.handle_pre(event, [lambda e: guards.git_workflow(e, root=main_repo)])
 
-    assert "commits must happen in a dedicated git worktree" in denied_reason(response)
+    assert "commits on branch `main` are blocked" in denied_reason(response)
 
 
 @pytest.mark.parametrize(
@@ -2119,8 +2263,7 @@ def test_git_workflow_blocks_history_subcommand_in_main_checkout(tmp_path: Path,
     reason = guards.git_workflow(_history_event(f"git {sub} x", main_repo), root=main_repo)
 
     assert reason is not None
-    assert f"`git {sub}`" in reason
-    assert "worktree" in reason
+    assert f"`git {sub}` on branch `main` is blocked" in reason
 
 
 @pytest.mark.parametrize("sub", HISTORY_SUBCOMMANDS)

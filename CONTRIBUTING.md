@@ -7,9 +7,10 @@ Obrigado pelo interesse em contribuir com o **ai-harness**! Este guia descreve o
 O runtime do kit (`scripts/harness/`, `plugin/scripts/` e `harness/packs/`) é **100% `stdlib-only`** em Python `>= 3.11` (`[project] dependencies = []`). Para desenvolver, testar e validar o repositório, utilizamos `uv` com `pytest`, `ruff` e `pyright` (modo `strict`).
 
 ```bash
-# 1. Crie uma worktree ou branch dedicada (nunca trabalhe direto na branch main)
-git worktree add ../wt-ai-harness-minha-mudanca -b feat/minha-mudanca
-cd ../wt-ai-harness-minha-mudanca
+# 1. Crie uma branch dedicada (nunca trabalhe direto na branch main)
+git switch -c feat/minha-mudanca
+#    Opcional, para trabalho em paralelo: uma worktree no lugar da troca de branch
+#    git worktree add ../wt-ai-harness-minha-mudanca -b feat/minha-mudanca
 
 # 2. Instale as ferramentas de desenvolvimento
 uv sync

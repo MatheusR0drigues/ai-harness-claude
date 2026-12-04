@@ -4,6 +4,12 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Alterado
+
+- **Worktree opcional (`scripts/harness/guards.py`, [ADR-0039](docs/adr/0039-optional-worktree.md)):** a guarda `git_workflow` deixa de exigir `git worktree` vinculada. Edição, `commit`, subcomandos de histórico e `push` passam a ser permitidos no checkout principal em branch de feature; `main`/`master` continuam bloqueadas em qualquer checkout e worktrees (`../wt-*`, `.claude/worktrees/`, `~/.claude/claude/worktrees/`) seguem funcionando como antes. Regras, skill `git-worktree-flow` e documentação atualizadas.
+
 ## [0.4.0] - 2026-12-01
 
 ### Adicionado

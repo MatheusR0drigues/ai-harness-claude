@@ -14,7 +14,7 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 - **Kit local 100% standalone:** o modo `hybrid` foi removido. `cli.py init` projeta o Core Bundle (regras, subagentes e skills) em `<alvo>/.claude/` e nunca lê nem grava na configuração global. O repositório consumidor fica autônomo e reproduzível só com o que está no Git.
 - **Packs declarativos:** cada `pack.toml` pode declarar `rules`, `skills`, `agents`, `gates` e `hooks`. Skills compartilhadas entre packs são deduplicadas, e symlinks ou caminhos que escapam da origem/destino são recusados.
 - **9 packs:** entram `ai-engineering` e `github`; `terraform` passa a entregar skills e subagente de forma declarativa.
-- **Guardas de Git e PR:** `git_workflow` exige worktree dedicada fora de `main`/`master`, `subagent_routing` exige modelo leve para subagentes e `pr_confirmation` pede confirmação humana antes de abrir Pull Request.
+- **Guardas de Git e PR:** `git_workflow` bloqueia edição, commit e push em `main`/`master` (worktree opcional), `subagent_routing` exige modelo leve para subagentes e `pr_confirmation` pede confirmação humana antes de abrir Pull Request.
 - **Diagnóstico:** `doctor.py` reporta a versão do kit (`KIT_VERSION`) e a presença do Core Bundle e dos `skills`/`agents` dos packs habilitados.
 - **Empacotamento open source:** [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md) e versão `0.4.0` sincronizada em `pyproject.toml`, `plugin/plugin.json` e `scripts/harness/doctor.py`.
 
@@ -143,7 +143,7 @@ Todas obrigatórias via `required_guards` em `harness/core.toml`:
 5. `data_egress` — bloqueia envio de arquivos e dados para fora via `curl`, `wget`, `Invoke-WebRequest`/`Invoke-RestMethod`, `scp`/`rsync` e sockets.
 6. `exfil_url` — bloqueia URLs remotas carregando blobs codificados em Markdown/HTML ou shell (exfiltração zero-click).
 7. `subagent_routing` — exige modelo leve explícito (`sonnet` ou `haiku`) ao delegar para subagentes nativos do Claude Code (`general-purpose`, `Explore`, `Plan`); os subagentes do kit trazem o modelo no próprio frontmatter ([ADR-0019](docs/adr/0019-subagent-routing-guard.md)).
-8. `git_workflow` — edições e `commit`/`push` só em worktree dedicada e fora de `main`/`master` ([ADR-0029](docs/adr/0029-git-worktree-commit-and-pr-approval.md), [ADR-0030](docs/adr/0030-git-guards-effective-cwd-and-no-verify.md), [ADR-0034](docs/adr/0034-git-history-subcommands-and-git-bash-paths.md)).
+8. `git_workflow` — edições e `commit`/`push` só fora de `main`/`master`, no checkout principal ou em worktree ([ADR-0039](docs/adr/0039-optional-worktree.md), [ADR-0029](docs/adr/0029-git-worktree-commit-and-pr-approval.md), [ADR-0030](docs/adr/0030-git-guards-effective-cwd-and-no-verify.md), [ADR-0034](docs/adr/0034-git-history-subcommands-and-git-bash-paths.md)).
 9. `harness_integrity` — impede quebra sintática, shadowing de subpacotes e escrita direta em `scripts/harness/cli.py` ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)).
 10. `pr_confirmation` — guarda de confirmação: abrir Pull Request (via `gh pr create` ou ferramentas MCP) exige aprovação humana explícita.
 
@@ -175,7 +175,7 @@ O roteamento em tiers ([ADR-0015](docs/adr/0015-domain-packs-and-3-tier-routing.
 - **Tier 1 (`spec-fast-track`):** plano curto no chat, delegação ao `researcher`/`implementer` em modelo leve e `verify --fast`.
 - **Tier 2 (`spec-driven`):** feature, contrato, arquitetura, segurança ou mais de 5 arquivos seguem `specs/<feature>/` (`Specify -> Design -> Tasks -> Implement`), gate completo e revisão por `code-reviewer` (+ `security-auditor` em superfície sensível).
 - **Bugs (`fix-bug`):** começam por um teste de regressão que falha primeiro.
-- **Git (`git-worktree-flow`):** toda edição em worktree `../wt-<repo>-<slug>` com branch `feat|fix|chore/<slug>`; abrir PR só com confirmação humana.
+- **Git (`git-worktree-flow`):** toda edição em branch `feat|fix|chore/<slug>`, com worktree `../wt-<repo>-<slug>` opcional; abrir PR só com confirmação humana.
 
 ---
 
