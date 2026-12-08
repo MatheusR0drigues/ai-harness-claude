@@ -3,8 +3,8 @@
     ".claude/settings.json": "f00647a032ceae700ba344182f8089656efee6683d9480fab67831e6ba1698cc",
     "harness/core.toml": "0db148d824c2c00d38ed51c2fb6ebe9da42a6202032297fe364b37a107a011b8",
     "scripts/harness/check_code_risks.py": "2b333f341ed4422c5ae7f14dcadcae35ff4e73368226c51d30bb72ebda3e54d8",
-    "scripts/harness/check_controls.py": "f8435998f4c663be85213b0c3c6a0ec6702f7858c796323f233e05defc27f420",
-    "scripts/harness/check_secrets.py": "05a5bcfd35cc155506209bd7baeb94093f02621ff7a362a13e19fda18115a133",
+    "scripts/harness/check_controls.py": "508e418fbb3ba5ff31d633bee97291233c041dda5d1b4b6009afe4062aa98d68",
+    "scripts/harness/check_secrets.py": "530f666ffa794bbb5eab886f75bbde348e9924a8cada501ef064b3fac65510c5",
     "scripts/harness/check_structure.py": "256288ed6097b246b2125f52d59d4b9f09b1e2ea59a2c295d9e076d57e5dc64b",
     "scripts/harness/check_tamper.py": "8036c4133c09a23761c0c2844513dba92c34281bdf1e78ac4da24a88aaf39d5f",
     "scripts/harness/check_untrusted.py": "e9271830762b622045cb289d3f3941489a499abdc002106fa2fe665f3ac3ac1a",
@@ -13,12 +13,12 @@
     "scripts/harness/dialect.py": "d59282f455576d62a80962dfd6ad568048f154ddf21a7d38ebaecb03b1e08e4e",
     "scripts/harness/doctor.py": "ba7e7449f9529541c59deb7961999b0911a86f00a37f24ecb78a271ce99b0855",
     "scripts/harness/guards.py": "f3fabdd4f8bf58a3e55b8ac21eb118bb3b1aa9d933f7fe31f3ba9ef5388fcf2d",
-    "scripts/harness/hook.py": "deb1ae5d26277e74d2f09f744f419f85e7a6b38e8a6eda9ba8e1857ba9b92c7f",
+    "scripts/harness/hook.py": "a03c9f30b38be3a5dd384a89bd6e2d642e33b7eec94b5d18ce9613daf27c5863",
     "scripts/harness/init.py": "5ce8f4fe53834dff097845c9f2379195d08f73f6f62187f71cbc95a963476e79",
     "scripts/harness/install_global.py": "39eda0e416ea467e8c873d9cfff3853b2503b978e3862cf7db7d74006d730f2a",
     "scripts/harness/payload.py": "f9c98082f82dae15ae5f9d094859c0ee623e392de85efe3eab259c6fd535c0ed",
     "scripts/harness/validate_spec.py": "01d3819a7bfad4a55b689e8a9d5a80344096fe0f0197c0cfcec2235419c9282d",
-    "scripts/harness/verify.py": "82aecbc0f6515a3736440a6ece3846acd54660151c942c4bf0d83e770f784bba"
+    "scripts/harness/verify.py": "efb55b2cdfd514d9bea2c2223b8691bb43ff510aa524d7533cfd7ffee07b8f01"
   },
   "version": 2
 }
