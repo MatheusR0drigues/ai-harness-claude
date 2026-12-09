@@ -9,7 +9,7 @@
     "scripts/harness/check_tamper.py": "8036c4133c09a23761c0c2844513dba92c34281bdf1e78ac4da24a88aaf39d5f",
     "scripts/harness/check_untrusted.py": "e9271830762b622045cb289d3f3941489a499abdc002106fa2fe665f3ac3ac1a",
     "scripts/harness/cli.py": "843ba851bc56118daa7641e49d03d6578966957c994819f73aee7ff3877841f8",
-    "scripts/harness/config.py": "8ecbcf1ae1bd170e4ca4cb78b9ddc53944d1182131b14904184c618fdc40a16d",
+    "scripts/harness/config.py": "d4531d582522e004be4f5db5523dd28e7e33ec8c53b3d51205eb9f4a7601aa85",
     "scripts/harness/dialect.py": "d59282f455576d62a80962dfd6ad568048f154ddf21a7d38ebaecb03b1e08e4e",
     "scripts/harness/doctor.py": "ba7e7449f9529541c59deb7961999b0911a86f00a37f24ecb78a271ce99b0855",
     "scripts/harness/guards.py": "f3fabdd4f8bf58a3e55b8ac21eb118bb3b1aa9d933f7fe31f3ba9ef5388fcf2d",

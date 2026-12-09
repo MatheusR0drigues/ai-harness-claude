@@ -25,7 +25,7 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 | Superfície | Origem no repo | Onde atua | O que entrega |
 | :--- | :--- | :--- | :--- |
 | **Kit Local (standalone)** | `scripts/harness/` + `harness/` + `plugin/` | Cada repositório alvo, via `cli.py init` | Core Bundle e packs em `<alvo>/.claude/`, hooks em `.claude/settings.json`, baseline `harness/core.toml`, `check_tamper.py` + `harness/baseline.json` e runner `verify.py`. É o modo principal. |
-| **Plugin Global (opcional)** | `plugin/` | `~/.claude/`, via `cli.py install-global` | Catálogo completo: regras universais, 31 skills, 10 subagentes e scripts auxiliares (`check_secrets.py`, `validate_spec.py`, `pr_via_rest_api.py`). **Não** injeta hooks globais nem altera configuração MCP. |
+| **Plugin Global (opcional)** | `plugin/` | `~/.claude/`, via `cli.py install-global` | Catálogo completo: regras universais, 35 skills, 10 subagentes e scripts auxiliares (`check_secrets.py`, `validate_spec.py`, `pr_via_rest_api.py`). **Não** injeta hooks globais nem altera configuração MCP. |
 
 O `plugin/` é a fonte única do conteúdo: `init` copia dele apenas o Core Bundle e o que os packs escolhidos declaram, mantendo cada projeto enxuto. Não há sincronização automática entre repositórios por CI ou GitHub App; atualizar o kit é sempre uma reexecução explícita de `cli.py init --force`.
 
@@ -45,12 +45,12 @@ As camadas de contexto da [ADR-0016](docs/adr/0016-repository-context-profiles.m
 
 | Caminho | Finalidade |
 | :--- | :--- |
-| `plugin/` | Catálogo distribuível: `plugin/plugin.json`, `plugin/rules/`, `plugin/skills/` (31), `plugin/agents/` (10) e `plugin/scripts/`. |
+| `plugin/` | Catálogo distribuível: `plugin/plugin.json`, `plugin/rules/`, `plugin/skills/` (35), `plugin/agents/` (10) e `plugin/scripts/`. |
 | `scripts/harness/` | Runtime `stdlib-only`: CLI, dispatcher de hooks (`hook.py`), guardas (`guards.py`), scanners, `verify.py`, `doctor.py`, `check_tamper.py`, `init.py` e `install_global.py`. |
 | `harness/core.toml` | Baseline obrigatório com `required_gates` e `required_guards`, mesclado antes do `harness.toml` de cada projeto ([ADR-0011](docs/adr/0011-split-core-and-project-config.md)). |
 | `harness/baseline.json` | Hashes SHA-256 (LF) dos arquivos protegidos do kit para detecção de adulteração ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)). |
 | `harness/templates/` | Sementes `project-owned` usadas pelo `init.py` (`CLAUDE.md`, `harness.toml`, `settings.claude.json`, `product.md`, `tech.md`, `structure.md`, `anti-patterns.md`, `links.txt`). |
-| `harness/packs/` | 9 packs opt-in por stack: `python`, `node`, `web-ui`, `research-guard`, `data-engineering`, `bi-pbip`, `terraform`, `ai-engineering` e `github`. |
+| `harness/packs/` | 10 packs opt-in por stack: `python`, `node`, `web-ui`, `research-guard`, `data-engineering`, `bi-pbip`, `terraform`, `ai-engineering`, `github` e `chatbot-agents`. |
 | `harness.toml` | Configuração deste repositório: gates do grupo `harness` e escopo dos scanners locais. |
 | `.claude/settings.json` | Hooks ativos protegendo o próprio `ai-harness` (`CWD = raiz`, comando ancorado em `${CLAUDE_PROJECT_DIR}`, [ADR-0033](docs/adr/0033-claude-hook-project-dir.md)). |
 | `docs/` | ADRs (`docs/adr/`), [guia de setup](docs/agent-setup.md), [princípios](docs/harness-principles.md) e [modelo de ameaças](docs/llm-threat-model.md). |
@@ -164,6 +164,7 @@ Todas obrigatórias via `required_guards` em `harness/core.toml`:
 | `terraform` | `terraform.md` | `terraform-iac`, `entra-fabric-oidc` + `azure-architect` | `terraform-sanity` (análise estática `.tf`) e hook `PreToolUse` (`terraform_guard.py`) contra comandos mutantes e leitura de `.tfstate`/`.tfvars`. |
 | `ai-engineering` | — | `mcp-governance`, `secure-rag-design`, `create-specialist` + `claude-architect` | Sem gates; governança MCP e RAG seguro. |
 | `github` | — | `pipeline-ci-cd` + `github-architect` | Sem gates; CI/CD com OIDC e Actions fixadas por SHA. |
+| `chatbot-agents` | `chatbot-agents.md` | `chatbot-context-memory`, `chatbot-agent-loop`, `chatbot-protocols-hitl`, `chatbot-evals-llmops`, `mcp-governance`, `secure-rag-design` | Sem gates; *context engineering*, loop durável, MCP/AG-UI, CaMeL e `pass^k`. |
 
 ---
 
