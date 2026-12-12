@@ -1,6 +1,6 @@
 # ai-harness
 
-Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.4.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
+Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.5.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
 
 O `ai-harness` transforma qualquer repositório em um ambiente seguro e verificável para agentes: regras universais em PT-BR, skills de workflow, subagentes nativos, hooks de ciclo de vida, guardas de segurança em tempo real e gates determinísticos. A partir da v0.4.0, tudo isso é projetado **dentro do próprio repositório** por um único comando (`cli.py init`), sem depender de instalação global ([ADR-0038](docs/adr/0038-standalone-kit-and-opensource-packaging.md)).
 
@@ -9,14 +9,13 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 
 ---
 
-## O que mudou na v0.4.0
+## O que mudou na v0.5.0
 
-- **Kit local 100% standalone:** o modo `hybrid` foi removido. `cli.py init` projeta o Core Bundle (regras, subagentes e skills) em `<alvo>/.claude/` e nunca lê nem grava na configuração global. O repositório consumidor fica autônomo e reproduzível só com o que está no Git.
-- **Packs declarativos:** cada `pack.toml` pode declarar `rules`, `skills`, `agents`, `gates` e `hooks`. Skills compartilhadas entre packs são deduplicadas, e symlinks ou caminhos que escapam da origem/destino são recusados.
-- **9 packs:** entram `ai-engineering` e `github`; `terraform` passa a entregar skills e subagente de forma declarativa.
-- **Guardas de Git e PR:** `git_workflow` bloqueia edição, commit e push em `main`/`master` (worktree opcional), `subagent_routing` exige modelo leve para subagentes e `pr_confirmation` pede confirmação humana antes de abrir Pull Request.
-- **Diagnóstico:** `doctor.py` reporta a versão do kit (`KIT_VERSION`) e a presença do Core Bundle e dos `skills`/`agents` dos packs habilitados.
-- **Empacotamento open source:** [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md) e versão `0.4.0` sincronizada em `pyproject.toml`, `plugin/plugin.json` e `scripts/harness/doctor.py`.
+- **Núcleo purificado e Core Bundle enxuto ([ADR-0042](docs/adr/0042-modular-core-and-catalog-manifest.md)):** as 4 regras core foram purificadas para invariantes agnósticos de domínio, `chatbot-agents.md` passou para `trigger: model_decision` e `CORE_SKILLS` foi reduzido de `10` para `6` skills universais (`spec-fast-track`, `spec-driven`, `review`, `fix-bug`, `write-tests`, `git-worktree-flow`).
+- **Catálogo declarativo e recomendação determinística:** `harness/catalog.toml` governa `3` perfis (`1..3`), `13` packs e `36` skills, consultáveis via `scripts/harness/catalog.py` (`--catalog` e `--recommend --json` em `cli.py init`).
+- **CLI granular e upgrade seguro ([ADR-0043](docs/adr/0043-granular-cli-pack-split-and-agent-first-install.md)):** `init.py` suporta `--profile 1|2|3`, `--skills`, `--exclude-skills` e `--sync-config`, com fechamento transitivo de `requires_skills`, preservação de `harness.toml` em upgrades e verificação em `doctor.py` (`KIT_VERSION = "0.5.0"`).
+- **13 packs coesos e 36 skills:** fatoração de mega-packs com criação de `web-bff`, `azure-cloud` e `data-contracts`, além da skill `dataops-ci-cd` e universalização de `pipeline-ci-cd` e `github-architect`.
+- **Onboarding Agent-First e wrapper multi-dialeto:** guia [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md), catálogo legível [docs/CATALOG.md](docs/CATALOG.md) e wrapper multi-dialeto (`claude|claude|openbot`) na fonte canônica.
 
 ---
 
@@ -25,7 +24,7 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 | Superfície | Origem no repo | Onde atua | O que entrega |
 | :--- | :--- | :--- | :--- |
 | **Kit Local (standalone)** | `scripts/harness/` + `harness/` + `plugin/` | Cada repositório alvo, via `cli.py init` | Core Bundle e packs em `<alvo>/.claude/`, hooks em `.claude/settings.json`, baseline `harness/core.toml`, `check_tamper.py` + `harness/baseline.json` e runner `verify.py`. É o modo principal. |
-| **Plugin Global (opcional)** | `plugin/` | `~/.claude/`, via `cli.py install-global` | Catálogo completo: regras universais, 35 skills, 10 subagentes e scripts auxiliares (`check_secrets.py`, `validate_spec.py`, `pr_via_rest_api.py`). **Não** injeta hooks globais nem altera configuração MCP. |
+| **Plugin Global (opcional)** | `plugin/` | `~/.claude/`, via `cli.py install-global` | Catálogo completo: regras universais, 36 skills, 10 subagentes e scripts auxiliares (`check_secrets.py`, `validate_spec.py`, `pr_via_rest_api.py`). **Não** injeta hooks globais nem altera configuração MCP. |
 
 O `plugin/` é a fonte única do conteúdo: `init` copia dele apenas o Core Bundle e o que os packs escolhidos declaram, mantendo cada projeto enxuto. Não há sincronização automática entre repositórios por CI ou GitHub App; atualizar o kit é sempre uma reexecução explícita de `cli.py init --force`.
 
@@ -35,7 +34,7 @@ O `plugin/` é a fonte única do conteúdo: `init` copia dele apenas o Core Bund
 | :--- | :--- |
 | Regras (`4`) | `security.md`, `ai-security.md`, `behavior.md`, `testing.md` |
 | Subagentes (`5`) | `researcher`, `planner`, `implementer`, `code-reviewer`, `security-auditor` |
-| Skills (`10`) | `spec-fast-track`, `spec-driven`, `review`, `fix-bug`, `write-tests`, `verify-app`, `harness-setup`, `git-worktree-flow`, `repo-map`, `pr-impact-analysis` |
+| Skills (`6`) | `spec-fast-track`, `spec-driven`, `review`, `fix-bug`, `write-tests`, `git-worktree-flow` |
 
 As camadas de contexto da [ADR-0016](docs/adr/0016-repository-context-profiles.md) são preservadas no repositório consumidor: camada quente (`CLAUDE.md` + regras do projeto), morna (regras de packs + skills) e fria (subagentes, `docs/adr/` e `specs/`).
 
@@ -45,15 +44,16 @@ As camadas de contexto da [ADR-0016](docs/adr/0016-repository-context-profiles.m
 
 | Caminho | Finalidade |
 | :--- | :--- |
-| `plugin/` | Catálogo distribuível: `plugin/plugin.json`, `plugin/rules/`, `plugin/skills/` (35), `plugin/agents/` (10) e `plugin/scripts/`. |
-| `scripts/harness/` | Runtime `stdlib-only`: CLI, dispatcher de hooks (`hook.py`), guardas (`guards.py`), scanners, `verify.py`, `doctor.py`, `check_tamper.py`, `init.py` e `install_global.py`. |
+| `plugin/` | Catálogo distribuível: `plugin/plugin.json`, `plugin/rules/`, `plugin/skills/` (36), `plugin/agents/` (10) e `plugin/scripts/`. |
+| `scripts/harness/` | Runtime `stdlib-only`: CLI, dispatcher de hooks (`hook.py`), guardas (`guards.py`), scanners, `catalog.py`, `verify.py`, `doctor.py`, `check_tamper.py`, `init.py` e `install_global.py`. |
 | `harness/core.toml` | Baseline obrigatório com `required_gates` e `required_guards`, mesclado antes do `harness.toml` de cada projeto ([ADR-0011](docs/adr/0011-split-core-and-project-config.md)). |
+| `harness/catalog.toml` | Manifesto declarativo de perfis (`1..3`), packs e skills (`core`, `profile`, `constellation`, `standalone`, `meta`), validado por `check_structure.py`. |
 | `harness/baseline.json` | Hashes SHA-256 (LF) dos arquivos protegidos do kit para detecção de adulteração ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)). |
 | `harness/templates/` | Sementes `project-owned` usadas pelo `init.py` (`CLAUDE.md`, `harness.toml`, `settings.claude.json`, `product.md`, `tech.md`, `structure.md`, `anti-patterns.md`, `links.txt`). |
-| `harness/packs/` | 10 packs opt-in por stack: `python`, `node`, `web-ui`, `research-guard`, `data-engineering`, `bi-pbip`, `terraform`, `ai-engineering`, `github` e `chatbot-agents`. |
+| `harness/packs/` | 13 packs opt-in por stack: `python`, `node`, `web-ui`, `web-bff`, `research-guard`, `data-engineering`, `data-contracts`, `bi-pbip`, `terraform`, `azure-cloud`, `ai-engineering`, `github` e `chatbot-agents`. |
 | `harness.toml` | Configuração deste repositório: gates do grupo `harness` e escopo dos scanners locais. |
 | `.claude/settings.json` | Hooks ativos protegendo o próprio `ai-harness` (`CWD = raiz`, comando ancorado em `${CLAUDE_PROJECT_DIR}`, [ADR-0033](docs/adr/0033-claude-hook-project-dir.md)). |
-| `docs/` | ADRs (`docs/adr/`), [guia de setup](docs/agent-setup.md), [princípios](docs/harness-principles.md) e [modelo de ameaças](docs/llm-threat-model.md). |
+| `docs/` | ADRs (`docs/adr/`), [catálogo de perfis/packs/skills](docs/CATALOG.md), [guia de setup](docs/agent-setup.md), [princípios](docs/harness-principles.md) e [modelo de ameaças](docs/llm-threat-model.md). |
 | `specs/` | Especificações `spec-driven`, uma pasta por feature (`requirements.md`, `design.md`, `tasks.md`, `progress.md`). |
 | `tests/` | Suíte determinística (`tests/harness/`) e fixtures (`tests/fixtures/`), sem rede real, relógio real ou `sleep`. |
 
@@ -61,19 +61,28 @@ As camadas de contexto da [ADR-0016](docs/adr/0016-repository-context-profiles.m
 
 ## Guia rápido de uso
 
+### Onboarding em 1 Prompt (Agent-First)
+
+Para configurar qualquer repositório com **1 prompt** ao agente (usando `--recommend`, `--profile`, `--packs` e `--skills`), siga o roteiro de [INSTALL_WITH_AGENT.md](INSTALL_WITH_AGENT.md) e consulte as opções completas em [docs/CATALOG.md](docs/CATALOG.md):
+
+```powershell
+# Inspecionar sinais do projeto e obter recomendação determinística
+python scripts\harness\cli.py init --recommend --target <caminho-do-projeto> --json
+```
+
 ### 1. Instalar o kit em um repositório (`cli.py init`)
 
-A partir de um clone deste repositório, simule primeiro com `--dry-run` e depois aplique com os packs da stack do projeto:
+A partir de um clone deste repositório, simule primeiro com `--dry-run` e depois aplique com o perfil, packs e skills da stack do projeto:
 
 ```powershell
 # Simular sem gravar arquivos
-python scripts\harness\cli.py init --target <caminho-do-projeto> --packs python --dry-run
+python scripts\harness\cli.py init --target <caminho-do-projeto> --profile 2 --packs python --dry-run
 
-# Instalar o kit + packs escolhidos
-python scripts\harness\cli.py init --target <caminho-do-projeto> --packs python,web-ui
+# Instalar o kit + perfil + packs escolhidos (e skills avulsas opcionais)
+python scripts\harness\cli.py init --target <caminho-do-projeto> --profile 2 --packs python,web-bff --skills verify-app
 
-# Atualizar os arquivos gerenciados pelo kit em um projeto existente
-python scripts\harness\cli.py init --target <caminho-do-projeto> --packs python --force
+# Atualizar arquivos kit-owned preservando o harness.toml existente (ou usar --sync-config para atualizá-lo)
+python scripts\harness\cli.py init --target <caminho-do-projeto> --force
 ```
 
 O plano inteiro é calculado e validado antes da primeira escrita: pedido inválido ou conflito não grava nada. No destino (`<alvo>`), os arquivos se dividem em três grupos:
@@ -157,12 +166,15 @@ Todas obrigatórias via `required_guards` em `harness/core.toml`:
 | :--- | :--- | :--- | :--- |
 | `python` | `python.md` | — | `py-format`, `py-lint` (`ruff`), `py-types` (`pyright`), `py-tests` (`pytest`), `py-audit`, `py-determinism` e `py-comments` (AST). |
 | `node` | `node.md` | — | `node-lint`, `node-types`, `node-tests` e `node-audit` via scripts do `package.json`. |
-| `web-ui` | `ui_ux_design.md` | `dtcg-design-tokens`, `dataviz-accessibility-darkmode`, `modular-monolith-bff`, `auth-bff-oauth`, `resilience-patterns`, `streamlit-production` | Sem gates; WCAG 2.2 AA e Core Web Vitals. |
-| `research-guard` | `research-policy.md` | `vault-graph-rag` | Hook `PreToolUse` (`research_guard.py`) que restringe busca e leitura web a `docs/` e aos sites de `<alvo>/docs/links.txt`. |
-| `data-engineering` | `data-engineering.md` | `medallion-lakeflow`, `spark-delta-optimization`, `data-contracts-odcs`, `schema-drift-gatekeeper`, `etl-queue-wip`, `pipeline-ci-cd` + `databricks-architect` | `spark-antipatterns` (AST PySpark/Delta). |
+| `web-ui` | `ui_ux_design.md` | `dtcg-design-tokens`, `dataviz-accessibility-darkmode` | Sem gates; WCAG 2.2 AA e Core Web Vitals. |
+| `web-bff` | `web-bff.md` | `modular-monolith-bff`, `auth-bff-oauth` | Sem gates; fronteira BFF, OAuth/OIDC com cookies `__Host-`, CSRF e monólito modular. |
+| `research-guard` | `research-policy.md` | — | Hook `PreToolUse` (`research_guard.py`) que restringe busca e leitura web a `docs/` e aos sites de `<alvo>/docs/links.txt`. |
+| `data-engineering` | `data-engineering.md` | `medallion-lakeflow`, `spark-delta-optimization` + `databricks-architect` | `spark-antipatterns` (AST PySpark/Delta). |
+| `data-contracts` | — | `data-contracts-odcs`, `schema-drift-gatekeeper` | Sem gates; contratos ODCS declarativos e prevenção de *schema drift*. |
 | `bi-pbip` | `bi-pbip.md` | `powerbi-pbip-tmdl`, `dataviz-accessibility-darkmode` + `powerbi-architect` | `pbip-sanity` (estrutura PBIR/`$schema`, lint DAX/BPA, indentação TMDL e PII em filtros JSON). |
-| `terraform` | `terraform.md` | `terraform-iac`, `entra-fabric-oidc` + `azure-architect` | `terraform-sanity` (análise estática `.tf`) e hook `PreToolUse` (`terraform_guard.py`) contra comandos mutantes e leitura de `.tfstate`/`.tfvars`. |
-| `ai-engineering` | — | `mcp-governance`, `secure-rag-design`, `create-specialist` + `claude-architect` | Sem gates; governança MCP e RAG seguro. |
+| `terraform` | `terraform.md` | `terraform-iac` | `terraform-sanity` (análise estática `.tf`) e hook `PreToolUse` (`terraform_guard.py`) contra comandos mutantes e leitura de `.tfstate`/`.tfvars`. |
+| `azure-cloud` | — | `entra-fabric-oidc` + `azure-architect` | Sem gates; Azure, Entra ID e Microsoft Fabric com OIDC sem segredos estáticos. |
+| `ai-engineering` | — | `mcp-governance`, `secure-rag-design` + `claude-architect` | Sem gates; governança MCP e RAG seguro. |
 | `github` | — | `pipeline-ci-cd` + `github-architect` | Sem gates; CI/CD com OIDC e Actions fixadas por SHA. |
 | `chatbot-agents` | `chatbot-agents.md` | `chatbot-context-memory`, `chatbot-agent-loop`, `chatbot-protocols-hitl`, `chatbot-evals-llmops`, `mcp-governance`, `secure-rag-design` | Sem gates; *context engineering*, loop durável, MCP/AG-UI, CaMeL e `pass^k`. |
 

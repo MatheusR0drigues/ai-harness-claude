@@ -91,7 +91,18 @@ def make_repo(root: Path) -> Path:
     write(root, "docs/guide.md", "Veja `.claude/rules/security.md` e `specs/<feature>/`.\n")
     write_pack(root, "python")
     write_hook_configs(root)
-    return make_plugin(root)
+    make_plugin(root)
+    for slug in sorted(cs.CORE_SKILL_NAMES - {"spec-driven"}):
+        write(
+            root,
+            f"plugin/skills/{slug}/SKILL.md",
+            SKILL.format(name=slug, description=LONG_DESCRIPTION),
+        )
+    catalog_body = "\n".join(
+        f'[skills.{slug}]\nregime = "core"\n' for slug in sorted(cs.CORE_SKILL_NAMES)
+    )
+    write(root, "harness/catalog.toml", catalog_body)
+    return root
 
 
 def test_minimal_repo_is_valid(tmp_path: Path) -> None:

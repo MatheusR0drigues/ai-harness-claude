@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -413,16 +414,16 @@ def test_doctor_validates_core_bundle_and_pack_items_standalone(
     assert "databricks-architect" in pack_fail.detail
 
 
-def test_doctor_reports_version_0_4_0_and_exits_zero(
+def test_doctor_reports_version_0_5_0_and_exits_zero(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     empty_home = tmp_path / "no-home"
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.4.0"
+    assert doctor.KIT_VERSION == "0.5.0"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.4.0 (standalone)"
+        "kit-version", True, "ai-harness 0.5.0 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -433,7 +434,69 @@ def test_doctor_reports_version_0_4_0_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.4.0" in out
-    assert "[PASS] kit-version: ai-harness 0.4.0 (standalone)" in out
+    assert "0.5.0" in out
+    assert "[PASS] kit-version: ai-harness 0.5.0 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
+
+
+def test_doctor_core_skills_matches_six_universal_skills() -> None:
+    assert doctor.CORE_SKILLS == (
+        "spec-fast-track",
+        "spec-driven",
+        "review",
+        "fix-bug",
+        "write-tests",
+        "git-worktree-flow",
+    )
+    assert (
+        doctor.check_core_bundle(doctor.REPO_ROOT).detail == "4 rules, 5 agents, 6 skills present"
+    )
+
+
+def test_doctor_validates_profile_and_enabled_skills(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    path = write_repo(
+        repo,
+        '[project]\nname = "app"\nprofile = 2\n\n'
+        '[skills]\nenabled = ["verify-app", "schema-drift-gatekeeper"]\n',
+    )
+    write_core_bundle(repo)
+    shutil.copy2(init.SOURCE_ROOT / "harness" / "catalog.toml", repo / "harness" / "catalog.toml")
+
+    checks_missing = by_name(
+        doctor.run_checks(runner=FakeRunner(), which=only_uv, root=repo, config_path=path)
+    )
+    assert "selected-skills" in checks_missing
+    assert not checks_missing["selected-skills"].ok
+    for slug in (
+        "repo-map",
+        "pr-impact-analysis",
+        "verify-app",
+        "schema-drift-gatekeeper",
+        "data-contracts-odcs",
+    ):
+        assert slug in checks_missing["selected-skills"].detail
+
+    for slug in (
+        "repo-map",
+        "pr-impact-analysis",
+        "verify-app",
+        "schema-drift-gatekeeper",
+        "data-contracts-odcs",
+    ):
+        skill_file = repo / ".claude" / "skills" / slug / "SKILL.md"
+        skill_file.parent.mkdir(parents=True, exist_ok=True)
+        skill_file.write_text(
+            f"---\nname: {slug}\ndescription: {'d' * 40}\n---\n", encoding="utf-8"
+        )
+
+    checks_ok = doctor.run_checks(runner=FakeRunner(), which=only_uv, root=repo, config_path=path)
+    assert all(check.ok for check in checks_ok)
+    assert by_name(checks_ok)["selected-skills"].ok
+
+
+def test_harness_config_positional_backward_compatibility() -> None:
+    cfg = HarnessConfig("demo", (), (), (), ("python",))
+    assert cfg.packs == ("python",)
+    assert cfg.profile is None

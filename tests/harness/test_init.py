@@ -8,8 +8,10 @@ import sys
 from pathlib import Path
 
 import check_structure
+import check_tamper
 import cli
 import config
+import doctor
 import init
 import pytest
 
@@ -77,6 +79,7 @@ def test_init_projects_exactly_the_kit_and_no_repository_history(tmp_path: Path)
         ".claude/settings.json",
         *PROJECT_OWNED,
     }
+    expected.add("harness/catalog.toml")
     expected |= {f".claude/rules/{name}" for name in CORE_RULE_FILES}
     expected |= {f".claude/agents/{name}" for name in CORE_AGENT_FILES}
     expected |= {
@@ -455,11 +458,7 @@ CORE_SKILL_DIRS = frozenset(
         "review",
         "fix-bug",
         "write-tests",
-        "verify-app",
-        "harness-setup",
         "git-worktree-flow",
-        "repo-map",
-        "pr-impact-analysis",
     }
 )
 
@@ -621,12 +620,12 @@ def test_init_force_overwrites_kit_owned_and_keeps_project_owned(tmp_path: Path)
             ("powerbi-architect.md",),
         ),
         (
-            ("data-engineering", "github"),
-            "pipeline-ci-cd",
-            ("databricks-architect.md", "github-architect.md"),
+            ("ai-engineering", "chatbot-agents"),
+            "mcp-governance",
+            ("claude-architect.md",),
         ),
     ],
-    ids=["bi-pbip+web-ui", "data-engineering+github"],
+    ids=["bi-pbip+web-ui", "ai-engineering+chatbot-agents"],
 )
 def test_init_deduplicates_shared_pack_skills(
     tmp_path: Path,
@@ -688,3 +687,227 @@ def test_init_rejects_symlink_escape_in_plugin_bundle(
     with pytest.raises(init.InitError, match=r"(?i)symlink|outside|escape"):
         init.plan(source, init.Options(target=target))
     assert files_under(target) == set()
+
+
+def test_init_projects_six_core_skills_and_catalog_toml(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert init.CORE_SKILLS == (
+        "spec-fast-track",
+        "spec-driven",
+        "review",
+        "fix-bug",
+        "write-tests",
+        "git-worktree-flow",
+    )
+    assert run_init(target) == 0
+    assert (target / "harness" / "catalog.toml").read_bytes() == (
+        SOURCE / "harness" / "catalog.toml"
+    ).read_bytes()
+    for optional_skill in ("verify-app", "harness-setup", "repo-map", "pr-impact-analysis"):
+        assert not (target / ".claude" / "skills" / optional_skill).exists()
+
+
+def test_init_catalog_and_recommend_modes_print_output_without_writing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert init.main(["--catalog"], source=SOURCE, cwd=tmp_path) == 0
+    catalog_out = capsys.readouterr().out
+    for expected in ("essential", "standard", "platform", "spec-driven"):
+        assert expected in catalog_out
+    assert files_under(tmp_path) == set()
+
+    assert init.main(["--catalog", "--json"], source=SOURCE, cwd=tmp_path) == 0
+    catalog_json = json.loads(capsys.readouterr().out)
+    assert {"profiles", "packs", "skills"} <= set(catalog_json)
+    assert files_under(tmp_path) == set()
+
+    target = make_target(tmp_path)
+    (target / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+
+    assert (
+        init.main(["--recommend", "--target", str(target), "--json"], source=SOURCE, cwd=tmp_path)
+        == 0
+    )
+    rec_json = json.loads(capsys.readouterr().out)
+    assert {"profile", "packs", "skills", "suggested_command"} <= set(rec_json)
+    assert "python" in rec_json["packs"]
+    assert files_under(target) == {"pyproject.toml"}
+
+    assert init.main(["--catalog", "--force"], source=SOURCE, cwd=tmp_path) == 1
+    assert "HARNESS INIT FAILED" in capsys.readouterr().out
+
+    assert (
+        init.main(
+            ["--recommend", "--target", str(target), "--sync-config"], source=SOURCE, cwd=tmp_path
+        )
+        == 1
+    )
+    assert "HARNESS INIT FAILED" in capsys.readouterr().out
+
+
+def test_init_profile_two_and_three_project_profile_skills_and_write_config(
+    tmp_path: Path,
+) -> None:
+    target = make_target(tmp_path, "app-p2")
+    assert run_init(target, "--profile", "2") == 0
+
+    for skill in (*CORE_SKILL_DIRS, "repo-map", "pr-impact-analysis"):
+        assert (target / ".claude" / "skills" / skill / "SKILL.md").is_file()
+    assert not (target / ".claude" / "skills" / "create-specialist").exists()
+    assert config.load(target / "harness.toml").profile == 2
+    assert "profile = 2" in (target / "harness.toml").read_text(encoding="utf-8")
+    assert check_tamper.verify(target) == []
+    assert doctor.main([], root=target) == 0
+
+    target = make_target(tmp_path, "app-p3")
+    assert run_init(target, "--profile", "3") == 0
+
+    for skill in (*CORE_SKILL_DIRS, "repo-map", "pr-impact-analysis", "create-specialist"):
+        assert (target / ".claude" / "skills" / skill / "SKILL.md").is_file()
+    assert config.load(target / "harness.toml").profile == 3
+    assert "profile = 3" in (target / "harness.toml").read_text(encoding="utf-8")
+
+
+def test_init_skills_resolves_transitive_requires_skills_and_exclude_skills(
+    tmp_path: Path,
+) -> None:
+    target = make_target(tmp_path, "app-transitive")
+    assert run_init(target, "--skills", "schema-drift-gatekeeper") == 0
+
+    assert (target / ".claude" / "skills" / "schema-drift-gatekeeper" / "SKILL.md").is_file()
+    assert (target / ".claude" / "skills" / "data-contracts-odcs" / "SKILL.md").is_file()
+    assert config.load(target / "harness.toml").skills == ("schema-drift-gatekeeper",)
+    assert check_tamper.verify(target) == []
+
+    target = make_target(tmp_path, "app-exclude")
+    assert (
+        run_init(
+            target,
+            "--profile",
+            "2",
+            "--skills",
+            "verify-app",
+            "--exclude-skills",
+            "pr-impact-analysis",
+        )
+        == 0
+    )
+
+    assert (target / ".claude" / "skills" / "repo-map" / "SKILL.md").is_file()
+    assert (target / ".claude" / "skills" / "verify-app" / "SKILL.md").is_file()
+    assert not (target / ".claude" / "skills" / "pr-impact-analysis").exists()
+    assert check_tamper.verify(target) == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--profile", "4"),
+        ("--skills", "unknown-skill"),
+        ("--skills", "harness-setup"),
+        ("--exclude-skills", "spec-driven"),
+        ("--skills", "schema-drift-gatekeeper", "--exclude-skills", "data-contracts-odcs"),
+    ],
+    ids=[
+        "invalid-profile",
+        "unknown-skill",
+        "meta-skill",
+        "exclude-core-skill",
+        "exclude-required-skill",
+    ],
+)
+def test_init_rejects_invalid_profile_unknown_meta_or_protected_exclusions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: tuple[str, ...]
+) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target, *args) == 1
+    assert "HARNESS INIT FAILED:" in capsys.readouterr().out
+    assert files_under(target) == set()
+
+
+def test_init_upgrade_preserves_existing_harness_toml_selection_when_flags_omitted(
+    tmp_path: Path,
+) -> None:
+    target = make_target(tmp_path)
+    assert run_init(target, "--profile", "2", "--packs", "python", "--skills", "verify-app") == 0
+
+    verify_skill = target / ".claude" / "skills" / "verify-app" / "SKILL.md"
+    verify_skill.write_text("# local edit\n", encoding="utf-8")
+
+    assert run_init(target, "--force") == 0
+
+    assert (target / "harness" / "packs" / "python" / "pack.toml").is_file()
+    for skill in ("repo-map", "pr-impact-analysis", "verify-app"):
+        assert (target / ".claude" / "skills" / skill / "SKILL.md").is_file()
+    assert (
+        verify_skill.read_bytes()
+        == (SOURCE / "plugin" / "skills" / "verify-app" / "SKILL.md").read_bytes()
+    )
+    cfg = config.load(target / "harness.toml")
+    assert cfg.profile == 2
+    assert cfg.packs == ("python",)
+    assert cfg.skills == ("verify-app",)
+    assert check_tamper.verify(target) == []
+
+
+def test_init_sync_config_patches_existing_harness_toml_preserving_comments(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = make_target(tmp_path)
+    assert run_init(target, "--packs", "python") == 0
+
+    harness_toml = target / "harness.toml"
+    custom_block = (
+        "\n# comentario-do-projeto\n"
+        "[[gates]]\n"
+        'name = "custom-check"\n'
+        'command = ["python", "-V"]\n'
+        'hint = "Install Python"\n'
+        'group = "stack"\n'
+    )
+    before_text = harness_toml.read_text(encoding="utf-8") + custom_block
+    harness_toml.write_text(before_text, encoding="utf-8")
+    capsys.readouterr()
+
+    assert (
+        run_init(
+            target,
+            "--profile",
+            "2",
+            "--packs",
+            "python,node",
+            "--skills",
+            "verify-app",
+            "--force",
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "kept: harness.toml" in out
+    assert "WARNING: harness.toml was kept" in out
+    assert harness_toml.read_text(encoding="utf-8") == before_text
+
+    assert (
+        run_init(
+            target,
+            "--profile",
+            "2",
+            "--packs",
+            "python,node",
+            "--skills",
+            "verify-app",
+            "--sync-config",
+            "--force",
+        )
+        == 0
+    )
+    synced_text = harness_toml.read_text(encoding="utf-8")
+    assert "# comentario-do-projeto" in synced_text
+    assert 'name = "custom-check"' in synced_text
+    cfg = config.load(harness_toml)
+    assert cfg.profile == 2
+    assert cfg.packs == ("python", "node")
+    assert cfg.skills == ("verify-app",)
+    assert any(g.name == "custom-check" for g in cfg.gates)

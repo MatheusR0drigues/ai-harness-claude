@@ -7,7 +7,6 @@
 name = "research-guard"
 description = "Hook PreToolUse do Claude Code que restringe busca/leitura web a docs/ e links.txt."
 rules = ["rules/research-policy.md"]
-skills = ["vault-graph-rag"]
 
 [[hooks]]
 event = "PreToolUse"

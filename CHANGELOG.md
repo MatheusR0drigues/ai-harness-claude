@@ -4,11 +4,21 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
-## [Não lançado]
+## [0.5.0] - 2026-12-12
+
+### Adicionado
+
+- **Manifesto declarativo e recomendação determinística (`harness/catalog.toml`, `scripts/harness/catalog.py`, [ADR-0042](docs/adr/0042-modular-core-and-catalog-manifest.md), [ADR-0043](docs/adr/0043-granular-cli-pack-split-and-agent-first-install.md)):** listagem de perfis, packs e skills (`--catalog`) e inspeção somente leitura de sinais do alvo (`--recommend --target <path> --json`), recusando symlinks e limitando leituras a `262144` bytes.
+- **CLI granular e preservação em upgrade (`scripts/harness/init.py`, `scripts/harness/doctor.py`):** suporte a `--profile 1|2|3`, `--skills`, `--exclude-skills`, `--sync-config`, `--catalog`, `--recommend` e `--json`, fechamento transitivo de `requires_skills`, preservação de `[project].profile`, `[packs].enabled` e `[skills].enabled` em `harness.toml` existentes e validação em `doctor.py` (`selected-skills`).
+- **Novos packs coesos e nova skill (`13` packs, `36` skills):** criação de `web-bff` (`rules/web-bff.md` com controles `__Host-`, `HttpOnly; Secure; SameSite=Lax`, CSRF e proibição de `localStorage`), `azure-cloud` (`azure-architect`, `entra-fabric-oidc`), `data-contracts` (`data-contracts-odcs`, `schema-drift-gatekeeper`) e da skill `dataops-ci-cd` (`regime = "standalone"`).
+- **Onboarding Agent-First e wrapper multi-dialeto (`INSTALL_WITH_AGENT.md`, `docs/CATALOG.md`, `tools/install.py`):** guia de instalação em 1 prompt, catálogo legível sincronizado com `harness/catalog.toml` e wrapper `--dialect <claude|claude|openbot>` na fonte canônica.
 
 ### Alterado
 
+- **Núcleo modular e Core Bundle enxuto ([ADR-0042](docs/adr/0042-modular-core-and-catalog-manifest.md)):** purificação das 4 regras core (`security.md`, `ai-security.md`, `behavior.md`, `testing.md`), transição de `chatbot-agents.md` para `trigger: model_decision` e redução de `CORE_SKILLS` de `10` para `6` skills universais (`spec-fast-track`, `spec-driven`, `review`, `fix-bug`, `write-tests`, `git-worktree-flow`).
+- **Fatoração de packs e universalização de CI/CD (`[ADR-0043](docs/adr/0043-granular-cli-pack-split-and-agent-first-install.md)`):** `web-ui`, `terraform`, `data-engineering`, `ai-engineering`, `research-guard` e `github` separados de subdomínios acoplados; `pipeline-ci-cd` e `github-architect` universalizados para GitHub Actions/OIDC/SHA-40.
 - **Worktree opcional (`scripts/harness/guards.py`, [ADR-0039](docs/adr/0039-optional-worktree.md)):** a guarda `git_workflow` deixa de exigir `git worktree` vinculada. Edição, `commit`, subcomandos de histórico e `push` passam a ser permitidos no checkout principal em branch de feature; `main`/`master` continuam bloqueadas em qualquer checkout e worktrees (`../wt-*`, `.claude/worktrees/`, `~/.claude/claude/worktrees/`) seguem funcionando como antes. Regras, skill `git-worktree-flow` e documentação atualizadas.
+- **Bump sincronizado para `0.5.0`:** atualizado em `pyproject.toml`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `README.md` e `CHANGELOG.md`.
 
 ## [0.4.0] - 2026-12-01
 

@@ -379,7 +379,10 @@ def test_init_force_replaces_only_kit_entries(
 
 @pytest.mark.parametrize(
     ("args", "code", "status", "pack_kept"),
-    [(("--force",), 0, "merge", False), ((), 1, "conflict", True)],
+    [
+        (("--packs", "none", "--force"), 0, "merge", False),
+        (("--packs", "none"), 1, "conflict", True),
+    ],
     ids=["with-force", "without-force"],
 )
 def test_init_handles_retired_pack_entries(

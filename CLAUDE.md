@@ -41,7 +41,7 @@ Este arquivo é um mapa enxuto (alvo de 150 linhas; `scripts/harness/check_struc
 | `scripts/harness/` | Runtime `stdlib-only`: CLI, dispatcher de hooks, guardas, gates e diagnóstico. |
 | `harness/core.toml` | Baseline de gates e guardas obrigatórios, mesclado antes do `harness.toml`. |
 | `harness/templates/` | Modelos projetados em repositórios de projeto (`CLAUDE.md`, `harness.toml`, hooks). |
-| `harness/packs/` | Packs opcionais por stack (`python`, `node`, `web-ui`, `research-guard`, `data-engineering`, `bi-pbip`). |
+| `harness/packs/` | 13 packs opcionais por stack (`python`, `node`, `web-ui`, `web-bff`, `research-guard`, `data-engineering`, `data-contracts`, `bi-pbip`, `terraform`, `azure-cloud`, `ai-engineering`, `github`, `chatbot-agents`). |
 | `harness.toml` | Configuração deste repositório: gates do grupo `harness` e escopo dos scanners locais. |
 | `.claude/settings.json` | Hooks ativos que protegem este repositório (`CWD = raiz`, comando do kit ancorado em `${CLAUDE_PROJECT_DIR}`). |
 | `tests/harness/` | Suíte determinística do próprio harness; fixtures em `tests/fixtures/`. |
