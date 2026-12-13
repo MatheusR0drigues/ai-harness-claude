@@ -414,16 +414,16 @@ def test_doctor_validates_core_bundle_and_pack_items_standalone(
     assert "databricks-architect" in pack_fail.detail
 
 
-def test_doctor_reports_version_0_5_0_and_exits_zero(
+def test_doctor_reports_version_0_5_1_and_exits_zero(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     empty_home = tmp_path / "no-home"
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.5.0"
+    assert doctor.KIT_VERSION == "0.5.1"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.5.0 (standalone)"
+        "kit-version", True, "ai-harness 0.5.1 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -434,8 +434,8 @@ def test_doctor_reports_version_0_5_0_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.5.0" in out
-    assert "[PASS] kit-version: ai-harness 0.5.0 (standalone)" in out
+    assert "0.5.1" in out
+    assert "[PASS] kit-version: ai-harness 0.5.1 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
 

@@ -911,3 +911,12 @@ def test_init_sync_config_patches_existing_harness_toml_preserving_comments(
     assert cfg.packs == ("python", "node")
     assert cfg.skills == ("verify-app",)
     assert any(g.name == "custom-check" for g in cfg.gates)
+
+
+def test_harness_toml_template_declares_determinism_section_with_lf() -> None:
+    import tomllib
+
+    raw = (SOURCE / "harness" / "templates" / "harness.toml").read_bytes()
+    assert b"\r\n" not in raw
+    data = tomllib.loads(raw.decode("utf-8"))
+    assert data["determinism"] == {"include": [], "exempt_paths": []}

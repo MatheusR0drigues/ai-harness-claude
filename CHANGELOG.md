@@ -4,6 +4,19 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.5.1] - 2026-12-12
+
+### Adicionado
+
+- **Escopo `[determinism]` em `harness.toml` ([ADR-0044](docs/adr/0044-determinism-scope-and-firebase-bff-session.md)):** suporte a `include` e `exempt_paths` em `scripts/harness/config.py`, `harness/templates/harness.toml` e `harness/packs/python/scripts/check_test_determinism.py` (`stdlib-only`), com fallback `tests/` quando `include` estiver vazio e `HARNESS CONFIG INVALID` (exit `2`) em configuração inválida.
+
+### Alterado
+
+- **Ativação de `py-determinism` em monorepos (`harness/packs/python/pack.toml`):** `requires_glob` ampliado para `"**/test_*.py"`.
+- **Camadas de teste e `pytest-asyncio` (`plugin/rules/testing.md`, `harness/packs/python/rules/python.md`, `plugin/skills/write-tests/SKILL.md`):** isolamento declarativo de `integration_db`, `live` e `e2e/` fora do `verify.py` offline, configuração `asyncio_default_fixture_loop_scope = "session"` / `asyncio_default_test_loop_scope = "session"` e sincronização com `asyncio.Event`.
+- **Condição de contorno `__session` no BFF (`harness/packs/web-bff/rules/web-bff.md`, `plugin/skills/auth-bff-oauth/SKILL.md`):** preserva `__Host-` como padrão primário e documenta `__session` *host-only* (`Path=/`, sem `Domain`, `HttpOnly; Secure; SameSite=Lax`), `Cache-Control: private, no-store` em `/api/**` e validação fail-closed de `X-Forwarded-Host` contra `ALLOWED_PUBLIC_HOSTS` e `PUBLIC_ORIGIN` sob rewrites do Firebase Hosting.
+- **Bump sincronizado para `0.5.1`:** atualizado em `pyproject.toml`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `README.md` e `CHANGELOG.md`.
+
 ## [0.5.0] - 2026-12-12
 
 ### Adicionado
