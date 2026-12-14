@@ -4,6 +4,21 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.6.0] - 2026-12-13
+
+### Adicionado
+
+- **Pack `api-contracts` e gate `contract-hashes` ([ADR-0045](docs/adr/0045-api-contracts-pack-and-multi-repo-ecosystem.md)):** novo pack em `harness/packs/api-contracts/` com regra escopada `trigger: glob` (`contracts/**`, `schemas/**`, `**/openapi*.json`, `**/openapi*.yaml`), scanner `stdlib-only` + `check_secrets` (`check_contract_hashes.py`) para validação LF-normalizada de sidecars `.sha256` (incluindo `--write` protegido por ancestral `.git`) e detecção automática em `scripts/harness/catalog.py`.
+- **Manifesto multi-repositório `[ecosystem]` (`scripts/harness/config.py`, `scripts/harness/doctor.py`, `harness/templates/harness.toml`):** suporte declarativo opcional a `name`, `role` (`producer`, `consumer`, `peer`), `peers` e `contracts`, com check condicional `ecosystem` em `doctor.py` sem alterar `scripts/harness/cli.py`.
+- **5 novas skills sob demanda (`36` -> `41` skills):**
+  - Constelação `api-contracts`: `json-schema-cross-repo`, `openapi-contract-first` e `cross-repo-handoff`.
+  - Standalone: `postgres-ci-integration` (PostgreSQL/`pgvector`/`Alembic`/Outbox/Neon) e `playwright-edge-synthetic` (`bypassCSP: false`, `page.clock`, `APIRequestContext`, `@smoke`).
+
+### Alterado
+
+- **Orquestração cross-repo e canários (`plugin/skills/pipeline-ci-cd/SKILL.md`):** adicionadas diretrizes para tokens efêmeros via GitHub App (`actions/create-github-app-token`), verificação síncrona de contrato do consumidor em PRs do produtor e promoção via revisões canário zero-tráfego / canais de preview REST com preservação de cabeçalhos CSP/HSTS.
+- **Bump sincronizado para `0.6.0`:** atualizado em `pyproject.toml`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `tools/export_claude.py`, `tools/export_openbot.py`, `README.md`, `docs/CATALOG.md`, `INSTALL_WITH_AGENT.md` e `CHANGELOG.md`.
+
 ## [0.5.1] - 2026-12-12
 
 ### Adicionado

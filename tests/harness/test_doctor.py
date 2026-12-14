@@ -414,16 +414,16 @@ def test_doctor_validates_core_bundle_and_pack_items_standalone(
     assert "databricks-architect" in pack_fail.detail
 
 
-def test_doctor_reports_version_0_5_1_and_exits_zero(
+def test_doctor_reports_version_0_6_0_and_exits_zero(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     empty_home = tmp_path / "no-home"
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.5.1"
+    assert doctor.KIT_VERSION == "0.6.0"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.5.1 (standalone)"
+        "kit-version", True, "ai-harness 0.6.0 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -434,8 +434,8 @@ def test_doctor_reports_version_0_5_1_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.5.1" in out
-    assert "[PASS] kit-version: ai-harness 0.5.1 (standalone)" in out
+    assert "0.6.0" in out
+    assert "[PASS] kit-version: ai-harness 0.6.0 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
 
@@ -500,3 +500,69 @@ def test_harness_config_positional_backward_compatibility() -> None:
     cfg = HarnessConfig("demo", (), (), (), ("python",))
     assert cfg.packs == ("python",)
     assert cfg.profile is None
+
+
+def test_doctor_ecosystem_check_conditional_and_sha256_lf_verified(tmp_path: Path) -> None:
+    import hashlib
+
+    single = tmp_path / "single"
+    single_cfg = write_repo(single)
+    write_core_bundle(single)
+    single_checks = by_name(
+        doctor.run_checks(runner=FakeRunner(), which=only_uv, root=single, config_path=single_cfg)
+    )
+    assert "ecosystem" not in single_checks
+
+    repo = tmp_path / "eco"
+    contracts = repo / "contracts"
+    contracts.mkdir(parents=True)
+    schema = contracts / "item.v1.schema.json"
+    schema.write_bytes(b'{\r\n  "type": "object"\r\n}\r\n')
+    digest = hashlib.sha256(b'{\n  "type": "object"\n}\n').hexdigest()
+    (contracts / "item.v1.schema.sha256").write_text(
+        f"{digest}  contracts/item.v1.schema.json\n", encoding="utf-8"
+    )
+    eco_cfg = write_repo(
+        repo,
+        '[project]\nname = "catalog"\n\n[ecosystem]\nname = "catalog-service"\n'
+        'role = "producer"\npeers = ["public-storefront"]\n'
+        'contracts = ["contracts/item.v1.schema.json", "contracts/item.v1.schema.sha256"]\n',
+    )
+    write_core_bundle(repo)
+
+    ok_checks = by_name(
+        doctor.run_checks(runner=FakeRunner(), which=only_uv, root=repo, config_path=eco_cfg)
+    )
+    assert ok_checks["ecosystem"].ok
+    assert "role=producer" in ok_checks["ecosystem"].detail
+
+    schema.write_bytes(b'{"type": "string"}\n')
+    bad_checks = by_name(
+        doctor.run_checks(runner=FakeRunner(), which=only_uv, root=repo, config_path=eco_cfg)
+    )
+    assert not bad_checks["ecosystem"].ok
+    assert "digest mismatch" in bad_checks["ecosystem"].detail
+
+    sym_repo = tmp_path / "sym-eco"
+    (sym_repo / "contracts").mkdir(parents=True)
+    outside_contract = tmp_path / "outside.schema.json"
+    outside_contract.write_text('{"type": "object"}\n', encoding="utf-8")
+    sym_contract = sym_repo / "contracts" / "item.v1.schema.json"
+    sym_cfg = write_repo(
+        sym_repo,
+        '[project]\nname = "sym"\n\n[ecosystem]\nrole = "consumer"\n'
+        'contracts = ["contracts/item.v1.schema.json"]\n',
+    )
+    write_core_bundle(sym_repo)
+    try:
+        sym_contract.symlink_to(outside_contract)
+    except (OSError, NotImplementedError):
+        pass
+    else:
+        sym_checks = by_name(
+            doctor.run_checks(
+                runner=FakeRunner(), which=only_uv, root=sym_repo, config_path=sym_cfg
+            )
+        )
+        assert not sym_checks["ecosystem"].ok
+        assert "symlink" in sym_checks["ecosystem"].detail
