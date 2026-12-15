@@ -1387,8 +1387,38 @@ def test_antigravity_researcher_and_implementer_model_policy() -> None:
 
 
 def test_swarm_add_and_model_require_light_model() -> None:
+    blocked_models = (
+        "",
+        "inherit",
+        "pro",
+        "opus",
+        "fable",
+        "gemini-2.5-pro",
+        "claude-opus-5-5-medium",
+        "claude-sonnet-5-5-high",
+        "gemini-4-carbon-low",
+        "gemini-pro-orchestrator",
+        "gemini-4-argon-low",
+        "gemini-4-hydrogen-xhigh",
+        "gemini-4-neon-high",
+    )
+    allowed_models = (
+        "flash",
+        "flash_lite",
+        "flash-lite",
+        "Flash",
+        "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-high",
+        "Gemini 4 Hydrogen (Medium)",
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "claude-sonnet-5-5-low",
+        "claude-sonnet-5-5-medium",
+        "claude-haiku-4-5",
+    )
     for action in ("add", "model", "Add", "MODEL"):
-        for heavy in ("", "inherit", "pro", "opus", "fable", "gemini-2.5-pro"):
+        for heavy in blocked_models:
             event = Event(
                 agent="claude",
                 event="pre",
@@ -1403,8 +1433,9 @@ def test_swarm_add_and_model_require_light_model() -> None:
             assert elapsed < 0.1, f"Guard took too long: {elapsed:.4f}s"
             assert reason is not None, f"Expected swarm action={action} model={heavy} to be blocked"
             assert "swarm" in reason
+            assert "gemini-4-hydrogen-medium" in reason
 
-        for light in ("flash", "flash_lite", "Flash"):
+        for light in allowed_models:
             event = Event(
                 agent="claude",
                 event="pre",
@@ -1417,7 +1448,7 @@ def test_swarm_add_and_model_require_light_model() -> None:
             reason = guards.subagent_routing(event)
             elapsed = time.perf_counter() - start
             assert elapsed < 0.1, f"Guard took too long: {elapsed:.4f}s"
-            assert reason is None
+            assert reason is None, f"Expected swarm action={action} model={light} to be allowed"
 
 
 def test_swarm_readonly_actions_are_allowed() -> None:

@@ -1018,6 +1018,11 @@ def main(
             "was written. Re-run with `--force` to overwrite them (project-owned files are never "
             "overwritten)."
         )
+        if options.dry_run:
+            print(
+                "Dry-run found conflict(s) in kit-owned files; re-run with --force to upgrade kit "
+                "files (project-owned files are kept)."
+            )
         return 1
     if options.dry_run:
         return 0

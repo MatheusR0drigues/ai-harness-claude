@@ -27,11 +27,11 @@ Se qualquer item falhar, promova imediatamente para `../spec-driven/SKILL.md` (T
    - **Não crie** pasta ou arquivo em `specs/` para economizar contexto e evitar churn documental.
 
 2. **Localização econômica (opcional):**
-   - Para 1–2 arquivos conhecidos, leia apenas os trechos relevantes diretamente (`StartLine`/`EndLine`).
-   - Para localizar símbolos em múltiplos módulos sem poluir o contexto principal, delegue ao subagente `researcher` com `model: haiku` pedindo apenas lista de `arquivo:linha` e assinaturas.
+   - Para 1–2 arquivos conhecidos, leia apenas os trechos relevantes diretamente (`StartLine`/`EndLine`) usando caminho absoluto.
+   - Para localizar símbolos em múltiplos módulos sem poluir o contexto principal, delegue ao subagente `researcher` com `model: haiku`, informando o **caminho absoluto da worktree/workspace** e pedindo apenas lista de `arquivo:linha` e assinaturas.
 
 3. **Implementação delegada com Roteamento de Modelos:**
-   - Para tarefa simples e bem delimitada, invoque o subagente `implementer` com `model: sonnet`, passando apenas o mini-plano e os trechos necessários (Observation Masking).
+   - Para tarefa simples e bem delimitada, invoque o subagente `implementer` com `model: sonnet`, passando o **caminho absoluto da worktree/workspace** (obrigatório em `Read`/`Edit`/`Write`), o mini-plano e os trechos necessários (*Observation Masking*). Oriente que `saída direta` aceita apenas o `conversationId` UUID exato do coordenador (nunca `"parent"` nem UUID inventado), ou retorno completo na saída final do turno quando o runtime entrega automaticamente ao pai.
    - Se o `verify --fast` ou teste unitário falhar na 1ª tentativa, escale a próxima tentativa para `model: inherit` (modelo principal).
    - Se falhar 2 vezes consecutivas pela mesma causa, pare pelo ciclo Anti-Loop e reavalie a abordagem com o usuário.
 

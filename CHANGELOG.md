@@ -4,6 +4,22 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [Unreleased]
+
+### Corrigido
+
+- **Auditoria empírica (#26–#35, [ADR-0046](docs/adr/0046-session-audit-guard-hook-and-worktree-hardening.md)):**
+  - `subagent_routing` (`#26`): suporte aos identificadores reais leves/médios do `/swarm` (`gemini-4-hydrogen-*`, `gemini-4-neon-low/medium`, `claude-sonnet-5-5-low/medium`).
+  - `Stop` hook (`#27`): escopo de `fast_verify` restrito a sessões com mutação efetiva (evitando bloqueio em subagentes somente leitura e Q&A) e teto de 1 tentativa automática para `HARNESS CONFIG INVALID`.
+  - `init.py` (`#28`): permissão a worktrees Git válidas sob `~/.claude/claude/worktrees/` mantendo proteção estrita a `~/.claude/` e dica de `--force` em `--dry-run`.
+  - `secret_in_write` (`#29`): regras genéricas suprimidas em `send_message`/`post_message`/`exit_plan_mode` (mantendo credenciais de alta confiança), exclusão de ferramentas puras de UI em `payload.py` e aceitação de mocks sintéticos explícitos nas regras genéricas.
+  - `privileged_config` (`#30`): liberação de scripts de plugin sob `~/.claude/`, cmdlets PowerShell read-only (`Get-ChildItem`, `Test-Path`, `Get-Item`), `python -c` sem escrita e `git add`/`checkout`/`restore` de `harness/baseline.json`.
+  - Parser shell e guardas (`#31`): tratamento de `ValueError` em `exfil_url`, interpolações `$($_.Prop)` em `_inline_subshells`, checagens de metadado (`Test-Path`, `git status`/`check-ignore`/`ls-files`) em `sensitive_file` e smoke tests HTTP em loopback sem upload/pipe em `data_egress`.
+  - `terraform_guard` (`#32`): suporte a here-strings PowerShell (`@"..."@`, `@'...'@`), interpolações simples, `-Exclude`, `Test-Path` / `git check-ignore` / `ls-files` / `status` e `terraform state list`.
+  - Gates e worktrees (`#33`): `PYTHONDONTWRITEBYTECODE=1` em `verify.py`, fallback de `uv run` sob `FileNotFoundError`/`PermissionError`, diagnósticos de `.terraform/` e `node_modules/` ausentes e auto-descoberta de `**/tests` em `check_test_determinism.py`.
+  - `git_workflow` (`#34`): permissão a `git pull --ff-only` em `main`/`master`, aviso offline de defasagem contra `origin/main` no `SessionStart` e atualização da skill `git-worktree-flow`.
+  - DX do plugin e scanners (`#35`): limite de 3 `suggestedPrompts` em `plugin/plugin.json`, exclusão de `.tmp.driveupload` em `check_untrusted.py` e endurecimento dos contratos de subagentes e skills.
+
 ## [0.6.0] - 2026-12-13
 
 ### Adicionado
