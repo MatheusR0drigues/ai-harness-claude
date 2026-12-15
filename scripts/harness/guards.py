@@ -336,7 +336,6 @@ _MUTATING_FILE_VERBS = frozenset(
         "chmod",
         "chown",
         "tee",
-        "sed",
         "perl",
     }
 )
@@ -1551,14 +1550,70 @@ def _check_git_danger(args: tuple[str, ...]) -> str | None:
                 "`git branch -D` force-deletes unmerged branches; use lowercase `-d` or ask human."
             )
     elif sub == "config":
-        write_flags = {"--unset", "--unset-all", "--add", "--replace-all", "--global", "--system"}
-        if any(t in write_flags for t in rest):
-            return "modifying git config (`git config` write) requires explicit human approval."
-        positional = [t for t in rest if not t.startswith("-")]
-        if len(positional) >= 2:
-            return (
-                "modifying git config (`git config` assignment) requires explicit human approval."
-            )
+        return _check_git_danger_config(rest)
+    return None
+
+
+_GIT_CONFIG_WRITE_FLAGS = frozenset(
+    {
+        "--unset",
+        "--unset-all",
+        "--add",
+        "--replace-all",
+        "--edit",
+        "-e",
+        "--rename-section",
+        "--remove-section",
+    }
+)
+_GIT_CONFIG_READ_FLAGS = frozenset(
+    {
+        "--get",
+        "--get-all",
+        "--get-regexp",
+        "--get-urlmatch",
+        "--list",
+        "-l",
+        "--get-color",
+        "--get-colorbool",
+    }
+)
+_SAFE_CACHE_DIR_NAMES = frozenset({".pytest_cache", "__pycache__", ".ruff_cache", ".mypy_cache"})
+
+
+def _is_safe_rm_rf_target(target: str) -> bool:
+    """True only for explicit cache directories or subdirectories inside `scratch/`."""
+    cleaned = target.strip("\"'").replace("\\", "/").rstrip("/")
+    if not cleaned or any(ch in _DYNAMIC_PATH_CHARS for ch in cleaned):
+        return False
+    parts = [p for p in cleaned.split("/") if p and p != "."]
+    if not parts or ".." in parts:
+        return False
+    return parts[-1] in _SAFE_CACHE_DIR_NAMES or "scratch" in parts[:-1]
+
+
+def _rm_rf_targets_all_safe(args: Sequence[str]) -> bool:
+    """True when `rm -rf` has at least one target and every target is a safe cache/scratch path."""
+    targets: list[str] = []
+    after_dash_dash = False
+    for tok in args:
+        if not after_dash_dash and tok == "--":
+            after_dash_dash = True
+            continue
+        if not after_dash_dash and tok.startswith("-"):
+            continue
+        targets.append(tok)
+    return bool(targets) and all(_is_safe_rm_rf_target(t) for t in targets)
+
+
+def _check_git_danger_config(rest: Sequence[str]) -> str | None:
+    if any(t in _GIT_CONFIG_WRITE_FLAGS for t in rest):
+        return "modifying git config (`git config` write) requires explicit human approval."
+    if any(t in _GIT_CONFIG_READ_FLAGS for t in rest):
+        return None
+    positional = [t for t in rest if not t.startswith("-")]
+    if len(positional) >= 2:
+        return "modifying git config (`git config` assignment) requires explicit human approval."
     return None
 
 
@@ -1580,7 +1635,7 @@ def dangerous_shell(event: Event) -> str | None:
                 for t in args
             )
             has_force = any(t == "--force" or _has_short_flag(t, "f") for t in args)
-            if has_rec and has_force:
+            if has_rec and has_force and not _rm_rf_targets_all_safe(args):
                 return "`rm -rf` deletes directory trees without confirmation."
         if verb in ("remove-item", "ri"):
             lowered = {t.lower() for t in args}
@@ -1797,6 +1852,23 @@ _HOME_CLAUDE_RE = re.compile(
     r"/\.claude(?:/|$)",
     re.IGNORECASE,
 )
+_CLAUDE_OPERATIONAL_DIRS = frozenset({"projects", "plans", "worktrees", "todos", "tasks"})
+
+
+def _is_claude_operational_subpath(subpath: str) -> bool:
+    if not subpath:
+        return False
+    first = subpath.split("/", 1)[0].lower()
+    return first in _CLAUDE_OPERATIONAL_DIRS
+
+
+def _is_in_claude_worktree(lower_path: str) -> bool:
+    return (
+        "/.claude/worktrees/" in lower_path
+        or lower_path.startswith(".claude/worktrees/")
+        or lower_path.endswith("/.claude/worktrees")
+        or lower_path == ".claude/worktrees"
+    )
 
 
 def _expand_home_vars(path_text: str) -> str:
@@ -1852,8 +1924,11 @@ def _is_privileged_target(raw_path: str, cwd: str, root: Path) -> str | None:
     if not cleaned:
         return None
     slashed = _strip_win32_device_prefix(cleaned.replace("\\", "/"))
-    if _HOME_CLAUDE_RE.match(slashed):
-        return "global"
+    home_match = _HOME_CLAUDE_RE.match(slashed)
+    if home_match:
+        subpath = slashed[home_match.end() :].lstrip("/")
+        if not _is_claude_operational_subpath(subpath):
+            return "global"
     posix = _norm_win_segments(_expand_home_vars(slashed))
     candidate = Path(posix)
     if not candidate.is_absolute():
@@ -1867,7 +1942,9 @@ def _is_privileged_target(raw_path: str, cwd: str, root: Path) -> str | None:
     resolved_key = _norm_case(_norm_win_segments(resolved_posix))
     for home_claude in _home_claude_dirs():
         if resolved_key == home_claude or resolved_key.startswith(home_claude + "/"):
-            return "global"
+            subpath = resolved_key[len(home_claude) :].lstrip("/")
+            if not _is_claude_operational_subpath(subpath):
+                return "global"
 
     rel = repo_relative(posix, cwd, root)
     target = _norm_win_segments(rel or resolved_posix)
@@ -1890,13 +1967,19 @@ def _is_privileged_target(raw_path: str, cwd: str, root: Path) -> str | None:
     name = lower.rsplit("/", 1)[-1]
     if name.endswith(".json") and "mcp" in name:
         return "MCP"
-    if rel is None and (
-        "/.claude/" in lower
-        or lower.endswith("/.claude")
-        or lower.startswith(".claude/")
-        or lower == ".claude"
+    if (
+        rel is None
+        and not _is_in_claude_worktree(lower)
+        and (
+            "/.claude/" in lower
+            or lower.endswith("/.claude")
+            or lower.startswith(".claude/")
+            or lower == ".claude"
+        )
     ):
-        return "global"
+        after_claude = lower.split(".claude/", 1)[1] if ".claude/" in lower else ""
+        if not _is_claude_operational_subpath(after_claude):
+            return "global"
     return None
 
 
@@ -1977,18 +2060,22 @@ def _privileged_shell_reason(
     verb, args = _command_verb(seg.tokens)
     mutating_find = verb == "find" and any(a in _FIND_ACTIONS for a in args)
     targets = None if mutating_find else _write_targets(seg, verb, args, cwd, root)
+    if targets is None and verb == "for":
+        targets = seg.redirections
     allow_git_baseline = False
     if targets is None:
         extra_git: tuple[str, ...] = ()
         if verb in ("git", "git.exe"):
             sub, git_rest, git_cwd = _git_command(args, cwd, root)
-            if (
+            if sub == "ls-tree":
+                targets = seg.redirections
+            elif (
                 not seg.redirections
                 and sub in ("add", "checkout", "restore")
                 and not any(t == "--output" or t.startswith("--output=") for t in args)
             ):
                 allow_git_baseline = True
-            if git_cwd != (cwd or str(root)):
+            if targets is None and git_cwd != (cwd or str(root)):
                 extra_git = tuple(
                     _resolve_under(t.strip("\"'"), git_cwd)
                     for t in git_rest
@@ -2045,12 +2132,15 @@ def _privileged_shell_reason(
                 else:
                     candidates = (*seg.redirections, *seg.tokens[1:])
         else:
-            candidates = (
-                *seg.redirections,
-                *seg.tokens[1:],
-                *extra_git,
-                *_inline_code_targets(verb, args),
-            )
+            if targets is None:
+                candidates = (
+                    *seg.redirections,
+                    *seg.tokens[1:],
+                    *extra_git,
+                    *_inline_code_targets(verb, args),
+                )
+            else:
+                candidates = targets
     else:
         candidates = targets
     for tok in candidates:
@@ -2512,7 +2602,17 @@ def _protected_parent(
         target = _lexical_abs(tok, cwd, root)
         if any(_covers(target, folder) for folder in folders):
             return tok
-        if any(hc in folders and (target == hc or target.startswith(hc + "/")) for hc in home_cfgs):
+        if any(
+            hc in folders
+            and (
+                target == hc
+                or (
+                    target.startswith(hc + "/")
+                    and not _is_claude_operational_subpath(target[len(hc) + 1 :])
+                )
+            )
+            for hc in home_cfgs
+        ):
             return tok
         if _has_glob(target) and any(fnmatch.fnmatchcase(g, target) for g in guarded_abs):
             return tok
@@ -2587,6 +2687,16 @@ def _is_nested_harness_subpackage(rel: str) -> bool:
     return norm.startswith(prefix) and "/" in norm[len(prefix) :]
 
 
+def _sed_is_in_place(args: Sequence[str]) -> bool:
+    """True when `sed` carries an in-place edit flag (`-i`, `-ni`, `--in-place`)."""
+    for tok in args:
+        if tok == "--":
+            break
+        if tok == "--in-place" or tok.startswith("--in-place=") or _has_short_flag(tok, "i"):
+            return True
+    return False
+
+
 def _touches_protected_module(seg: _Segment, cwd: str, root: Path) -> str | None:
     verb, args = _command_verb(seg.tokens)
     for redir in seg.redirections:
@@ -2625,6 +2735,9 @@ def _touches_protected_module(seg: _Segment, cwd: str, root: Path) -> str | None
             return None
         target_cwd = git_cwd
         inspect_args = rest
+    elif verb == "sed":
+        if not _sed_is_in_place(args):
+            return None
     elif verb not in _MUTATING_FILE_VERBS:
         return None
 
@@ -2726,6 +2839,8 @@ def subagent_routing(event: Event, config_path: Path | None = None) -> str | Non
         return f"subagent tool `{event.tool}` requires a subagent type."
 
     if tool in _CLAUDE_SUBAGENT_TOOLS:
+        if stype == "explore" and not raw_model:
+            return None
         if stype in _CLAUDE_NATIVE_TYPES and not _is_light_claude(raw_model, tokens):
             return (
                 f"native subagent `{event.subagent_type}` needs an explicit light model "
@@ -2859,12 +2974,14 @@ def _check_git_workflow_push(rest: Sequence[str], target_dir: Path) -> str | Non
 
 _HISTORY_SUBCOMMANDS = frozenset({"merge", "pull", "rebase", "cherry-pick", "revert", "am"})
 _HISTORY_EXIT_FLAGS = frozenset({"--abort", "--quit"})
-_FF_ONLY_CONFLICTING_FLAGS = frozenset({"--no-ff", "--rebase", "-r"})
+_FF_ONLY_CONFLICTING_FLAGS = frozenset({"--no-ff", "--ff", "--rebase", "-r", "--squash"})
+_STATIC_VAR_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.+)$")
+_VAR_REF_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 
 
-def _is_ff_only_pull(sub: str, rest: Sequence[str]) -> bool:
-    """True when `git pull` sets `--ff-only` before `--` without conflicting flags or `$`."""
-    if sub != "pull" or any("$" in tok or "`" in tok for tok in rest):
+def _is_ff_only_sync(sub: str, rest: Sequence[str]) -> bool:
+    """True when `git pull`/`merge` has `--ff-only` before `--` with no conflicting flags/`$`."""
+    if sub not in ("pull", "merge") or any("$" in tok or "`" in tok for tok in rest):
         return False
     has_ff_only = False
     for tok in rest:
@@ -2875,6 +2992,107 @@ def _is_ff_only_pull(sub: str, rest: Sequence[str]) -> bool:
         elif tok in _FF_ONLY_CONFLICTING_FLAGS or tok.startswith("--rebase="):
             return False
     return has_ff_only
+
+
+def _strip_matching_quotes(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
+
+
+def _subst_static_vars(token: str, env_vars: dict[str, str]) -> str:
+    if "$" not in token or not env_vars:
+        return token
+
+    def _replace(match: re.Match[str]) -> str:
+        name = match.group(1) or match.group(2)
+        if name in env_vars:
+            return env_vars[name]
+        return match.group(0)
+
+    return _VAR_REF_RE.sub(_replace, token)
+
+
+def _record_static_assignment(name: str, raw_value: str, env_vars: dict[str, str]) -> None:
+    cleaned = _subst_static_vars(_strip_matching_quotes(raw_value), env_vars)
+    if not cleaned or any(ch in _DYNAMIC_PATH_CHARS for ch in cleaned):
+        env_vars.pop(name, None)
+    else:
+        env_vars[name] = cleaned
+
+
+def _resolve_git_workflow_segments(segments: Sequence[_Segment]) -> list[_Segment]:
+    """Substitute static literal variable assignments (e.g. `WT=/path/to/wt`) across segments."""
+    env_vars: dict[str, str] = {}
+    resolved: list[_Segment] = []
+    for seg in segments:
+        tokens = seg.tokens
+        if len(tokens) == 1:
+            match = _STATIC_VAR_ASSIGN_RE.match(tokens[0])
+            if match:
+                _record_static_assignment(match.group(1), match.group(2), env_vars)
+                resolved.append(seg)
+                continue
+        if len(tokens) == 2 and tokens[0] == "export":
+            match = _STATIC_VAR_ASSIGN_RE.match(tokens[1])
+            if match:
+                _record_static_assignment(match.group(1), match.group(2), env_vars)
+                resolved.append(seg)
+                continue
+        if len(tokens) == 3 and tokens[0].startswith("$") and tokens[1] == "=":
+            var_name = tokens[0][1:]
+            if var_name.isidentifier():
+                _record_static_assignment(var_name, tokens[2], env_vars)
+                resolved.append(seg)
+                continue
+        local_env = dict(env_vars)
+        for tok in tokens:
+            match = _STATIC_VAR_ASSIGN_RE.match(tok)
+            if not match:
+                break
+            _record_static_assignment(match.group(1), match.group(2), local_env)
+        new_tokens = tuple(_subst_static_vars(tok, local_env) for tok in tokens)
+        if new_tokens == tokens:
+            resolved.append(seg)
+        else:
+            resolved.append(
+                _Segment(
+                    tokens=new_tokens,
+                    raw_tokens=seg.raw_tokens,
+                    redirections=seg.redirections,
+                    piped_in=seg.piped_in,
+                    piped_out=seg.piped_out,
+                    background=seg.background,
+                    scope=seg.scope,
+                    conditional=seg.conditional,
+                    deferred=seg.deferred,
+                )
+            )
+    return resolved
+
+
+def _has_dynamic_git_dash_c(args: Sequence[str]) -> bool:
+    """True when `git -C <dir>` uses an unresolved variable or subshell."""
+    index = 0
+    while index < len(args):
+        tok = args[index]
+        if tok == "-C" and index + 1 < len(args):
+            target = args[index + 1].strip("\"'")
+            if any(ch in _DYNAMIC_PATH_CHARS for ch in target):
+                return True
+            index += 2
+        elif tok.startswith("-C") and len(tok) > 2:
+            target = tok[2:].strip("\"'")
+            if any(ch in _DYNAMIC_PATH_CHARS for ch in target):
+                return True
+            index += 1
+        elif tok in _GIT_GLOBAL_VALUE_OPTS:
+            index += 2
+        elif tok.startswith("-"):
+            index += 1
+        else:
+            break
+    return False
 
 
 def _check_history_target(sub: str, target_dir: Path) -> str | None:
@@ -2913,7 +3131,7 @@ def git_workflow(event: Event, root: Path = REPO_ROOT) -> str | None:
                     "git-worktree-flow."
                 )
     if event.kind == "shell" and event.command:
-        segments = _parse_commands(event.command)
+        segments = _resolve_git_workflow_segments(_parse_commands(event.command))
         seg_cwds = _segment_cwds(segments, event.cwd or str(root))
         switched = False
         for seg, seg_cwd in zip(segments, seg_cwds, strict=True):
@@ -2921,6 +3139,8 @@ def git_workflow(event: Event, root: Path = REPO_ROOT) -> str | None:
             if verb not in ("git", "git.exe"):
                 continue
             sub, rest, git_cwd = _git_command(args, seg_cwd or _UNRESOLVED_CWD, root)
+            if _has_dynamic_git_dash_c(args):
+                git_cwd = _UNRESOLVED_CWD
             if _switches_to_protected(sub, rest):
                 switched = True
                 continue
@@ -2941,7 +3161,7 @@ def git_workflow(event: Event, root: Path = REPO_ROOT) -> str | None:
                 )
             target_dir = Path(_normalize_input_path(git_cwd))
             if sub == "commit" or sub in _HISTORY_SUBCOMMANDS:
-                if sub in _HISTORY_SUBCOMMANDS and _is_ff_only_pull(sub, rest):
+                if sub in _HISTORY_SUBCOMMANDS and _is_ff_only_sync(sub, rest):
                     continue
                 reason = _check_history_target(sub, target_dir)
                 if reason:

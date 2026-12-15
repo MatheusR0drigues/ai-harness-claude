@@ -4,7 +4,21 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
-## [Unreleased]
+## [0.6.2] - 2026-12-15
+
+### Corrigido
+
+- **Auditoria Claude e Windows (`#38`–`#46`, [ADR-0047](docs/adr/0047-claude-audit-guards-gates-and-bi-pbip-hardening.md)):**
+  - Gates rápidos e scanners (`#38`, `#45`): otimização de listagem de candidatos via `git` em `check_controls.py` e `check_secrets.py`, além de redução de falsos positivos em `check_secrets.py`, `plugin/scripts/check_secrets.py` e `check_untrusted.py`.
+  - `privileged_config` e `export_claude.py` (`#39`): liberação de diretórios operacionais do Claude (`plans/`, `projects/`) e comandos `git` / loops `for` somente leitura.
+  - `harness_integrity` (`#40`): permissão a `sed` somente leitura (sem `-i`) e `git config --get`/`--list`.
+  - `subagent_routing` (`#41`): permissão ao subagente `Explore` sem parâmetro `model` explícito.
+  - `git_workflow` e `dangerous_shell` (`#42`, `#43`): suporte a `git merge --ff-only`, atribuições estáticas de variáveis usadas em `cd` e comandos `rm -rf` seguros.
+  - Hooks e subprocessos no Windows (`#44`): UTF-8 forçado e stdio resiliente a `cp1252` em `scripts/harness/hook.py` e `scripts/harness/verify.py`.
+  - Pack `bi-pbip` (`#46`): escopo do gate rápido `pbip-sanity` restrito aos arquivos alterados no Git em `harness/packs/bi-pbip/pack.toml` e `check_pbip_sanity.py`.
+- **Bump sincronizado para `0.6.2`:** atualizado em `pyproject.toml`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `README.md` e `CHANGELOG.md`.
+
+## [0.6.1] - 2026-12-15
 
 ### Corrigido
 

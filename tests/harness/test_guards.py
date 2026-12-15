@@ -1218,7 +1218,7 @@ def test_secret_in_subagent_prompt_is_blocked() -> None:
 
 
 def test_claude_native_without_model_is_blocked() -> None:
-    native_types = ("general-purpose", "Explore", "Plan", "claude")
+    native_types = ("general-purpose", "Plan", "claude")
     tools = ("Agent", "Task")
     for tool in tools:
         for stype in native_types:
