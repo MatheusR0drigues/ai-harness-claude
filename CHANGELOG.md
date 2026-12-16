@@ -4,6 +4,19 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.7.0] - 2026-12-15
+
+### Adicionado
+
+- **Pack `release-craft` e skills de governança de entrega ([ADR-0048](docs/adr/0048-release-craft-pack-and-product-video-skill.md)):** novo pack opt-in `ci` em `harness/packs/release-craft/` com regra `rules/release-craft.md`, gate `changelog-sanity` (`stdlib-only`), detecção automática via `CHANGELOG.md` mantendo Perfil `1` e as skills `conventional-commits-pr` e `changelog-patch-notes`.
+- **Trava determinística de paridade e bump de versão ([ADR-0049](docs/adr/0049-release-version-bump-gate.md)):** extensão `stdlib-only` de `check_changelog.py` com `--check-version-sync` (paridade entre o topo de `CHANGELOG.md` e todos os manifestos presentes, teto de `1048576` bytes) e `--require-bump` (exige `MINOR` para `feat`/breaking/novo pack-skill-agente e `PATCH` para `fix` de produto ou edição de `CHANGELOG.md`), acoplada aos gates `changelog-version-sync` / `release-version-bump` (`harness.toml`), `changelog-sanity` / `version-bump` (`release-craft/pack.toml`) e `.github/workflows/ci.yml` (`fetch-depth: 0`).
+- **Skill universal `product-video-tutorial` em 2 camadas (`41` -> `44` skills):** fluxo determinístico em 2 estágios (`--mode draft` gratuito com `edge-tts WordBoundary` -> gate humano -> `--mode studio` Vertex AI Dual-Client ADC), física Fitts, `Arrival-Anchored at_word`, digitação *in-page*, guarda síncrona LIFO Top Layer, auto-dismiss `rAF`, Modo B Patch Note, composição FFmpeg `2:3` + doca `libass`, Log-Domain Ducking `-14,0 LUFS / <= -1,0 dBTP` e adapters multi-superfície (`React/SPA`, `Streamlit`, `Power BI`) sob perfil declarativo `.video-harness/` (W3C DTCG `2025.10`), composta com `changelog-patch-notes`.
+- **Campo opcional `external_requirements` no catálogo (`scripts/harness/config.py`, `scripts/harness/catalog.py`, `docs/CATALOG.md`):** declaração de pré-requisitos externos no `harness/catalog.toml` exibida em `--catalog` (JSON/texto) mantendo `doctor.py` 100% offline.
+
+### Alterado
+
+- **Bump sincronizado para `0.7.0`:** atualizado em `pyproject.toml`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `README.md` e `CHANGELOG.md`.
+
 ## [0.6.2] - 2026-12-15
 
 ### Corrigido
