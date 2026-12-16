@@ -128,6 +128,7 @@ class Event:
     subagent_type: str = ""
     model: str = ""
     action: str = ""
+    fully_idle: bool = True
 
 
 def _obj(value: object) -> dict[str, object]:
@@ -248,6 +249,7 @@ def parse(agent: str, event: str, raw: str) -> Event:
         raw_stop if isinstance(raw_stop, bool) else (data.get("continuationActive") is True)
     )
     termination_reason = _str(data.get("terminationReason"))
+    fully_idle = data.get("fullyIdle") is not False
 
     paths = _paths(args)
     content = "\n".join(_contents(args))
@@ -332,4 +334,5 @@ def parse(agent: str, event: str, raw: str) -> Event:
         subagent_type=subagent_type,
         model=model,
         action=action,
+        fully_idle=fully_idle,
     )

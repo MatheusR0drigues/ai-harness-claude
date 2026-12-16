@@ -532,7 +532,7 @@ def handle_stop(
     session_mutated: bool = True,
 ) -> Response:
     counter = _counter_file(state_dir, event.session_id)
-    if event.continuation_active is False:
+    if event.continuation_active is False and event.fully_idle:
         _write_count(counter, 0)
     tamper_reason = tamper_fn()
     if tamper_reason:
@@ -540,6 +540,8 @@ def handle_stop(
         return Response(0, stderr=tamper_reason)
     if event.termination_reason in TERMINAL_REASONS:
         _write_count(counter, 0)
+        return Response(0)
+    if not event.fully_idle:
         return Response(0)
     if not session_mutated:
         _write_count(counter, 0)

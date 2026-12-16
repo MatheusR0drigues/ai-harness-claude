@@ -4,6 +4,23 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.8.0] - 2026-12-16
+
+### Adicionado
+
+- **Suporte ao campo `fullyIdle` no payload do hook `Stop` ([ADR-0050](docs/adr/0050-stop-hook-fully-idle-gate.md)):** extração tipada de `fully_idle` em `scripts/harness/payload.py` (`data.get("fullyIdle") is not False`) e documentação do campo na tabela do evento `Stop` em `docs/agent-setup.md`.
+
+### Corrigido
+
+- **Gate fail-safe `fullyIdle` no hook `Stop` ([ADR-0050](docs/adr/0050-stop-hook-fully-idle-gate.md)):**
+  - `scripts/harness/hook.py:handle_stop`: retorno antecipado de `{"decision": "stop"}` quando `fullyIdle` é estritamente `false` (após `tamper_fn` e `TERMINAL_REASONS`) sem executar `has_changes_fn`/`verify_fn` e preservando `mutated-<sid>.flag` e `stop-<sid>.count` até o `Stop` final.
+  - Paridade no exportador Claude Code (`tools/export_claude.py`): adaptação de `_adapt_payload_py` e `_adapt_hook_py` para propagar `fully_idle`, retornar `Response(0)` vazio em `fullyIdle=false` preservando os arquivos de estado e condicionar o reset do contador a `continuation_active is False and fully_idle`.
+
+### Alterado
+
+- **Diretriz operacional:** orientação explícita para uso de `NotificationTimeoutSeconds` em comandos longos (incluindo Windows/PowerShell) em `plugin/rules/behavior.md`.
+- **Bump sincronizado para `0.8.0`:** atualizado em `pyproject.toml`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `README.md`, `uv.lock` e `CHANGELOG.md`.
+
 ## [0.7.0] - 2026-12-15
 
 ### Adicionado
