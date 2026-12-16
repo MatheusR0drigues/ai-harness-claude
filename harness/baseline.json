@@ -2,7 +2,7 @@
   "files": {
     ".claude/settings.json": "f00647a032ceae700ba344182f8089656efee6683d9480fab67831e6ba1698cc",
     "harness/core.toml": "0db148d824c2c00d38ed51c2fb6ebe9da42a6202032297fe364b37a107a011b8",
-    "scripts/harness/catalog.py": "4a22df2f4dff6ed17746342d95cad85cdf56a7277637ae71e53cb5d02619f1c2",
+    "scripts/harness/catalog.py": "b65d8f208492c2a55b1d7fda573d0818d7079a7a711efc24cbca403f78a419a6",
     "scripts/harness/check_code_risks.py": "2b333f341ed4422c5ae7f14dcadcae35ff4e73368226c51d30bb72ebda3e54d8",
     "scripts/harness/check_controls.py": "6459e33ae35de85e46047e777eb4a24a2fa758887e3aafb9a263531f85cad564",
     "scripts/harness/check_secrets.py": "dc31f1cef9c35eda243c4afdfa63cfc45b93759d539f910fc953ef18bfa443ae",
@@ -10,7 +10,7 @@
     "scripts/harness/check_tamper.py": "8036c4133c09a23761c0c2844513dba92c34281bdf1e78ac4da24a88aaf39d5f",
     "scripts/harness/check_untrusted.py": "c1dd0257272ad865c3b47037a64c44d47487361cd1dcbd32c79810a354410068",
     "scripts/harness/cli.py": "843ba851bc56118daa7641e49d03d6578966957c994819f73aee7ff3877841f8",
-    "scripts/harness/config.py": "9da23a5caed4c0546bfb25b79016c0950e0b40142873c8341ea425c6600e9a2f",
+    "scripts/harness/config.py": "03b82a876a9ee7c983649f247f9c88355df0deaf2d1f7d9246ee6e1d32a31eb9",
     "scripts/harness/dialect.py": "d59282f455576d62a80962dfd6ad568048f154ddf21a7d38ebaecb03b1e08e4e",
     "scripts/harness/doctor.py": "8a3aa0ce02b3d4862fd51a41f513a8621d714906a0bee819d8fb7ed551356ac6",
     "scripts/harness/guards.py": "e904f122f0e8d15c81eafc5ac16287db8f7278acb2ea028fe941741c5b2d1e07",
