@@ -1386,6 +1386,91 @@ def test_antigravity_researcher_and_implementer_model_policy() -> None:
             assert guards.subagent_routing(event) is None
 
 
+def test_invoke_subagent_accepts_light_helium_and_blocks_heavy_variants() -> None:
+    light_helium_models = (
+        "gemini-helium-low",
+        "gemini-helium-medium",
+        "gemini-helium-high",
+        "Gemini Helium (Low)",
+        "Gemini Helium (Medium)",
+        "Gemini Helium (High)",
+        "gemini-4-helium-low",
+        "gemini-4-helium-medium",
+        "gemini-4-helium-high",
+        "gemini-helium",
+    )
+    blocked_models = (
+        "",
+        "   ",
+        "gemini-helium-xhigh",
+        "Gemini Helium (XHigh)",
+        "gemini-helium-extra",
+        "Gemini Helium (Extra)",
+        "gemini-4-helium-xhigh",
+        "gemini-4-helium-extra",
+        "gemini-pro-helium",
+        "gemini-helium-orchestrator",
+        "gemini-flash-xhigh",
+        "gemini-flash-extra",
+        "gemini-4-carbon-low",
+        "gemini-4-argon-low",
+        "gemini-4-neon-medium",
+        "Gemini Neon (High)",
+        "Orchestrator (Neon)",
+        "Orchestrator (Carbon)",
+        "pro",
+        "opus",
+        "fable",
+        "gemini-2.5-pro",
+    )
+
+    for stype in ("self", "research", "researcher", "implementer"):
+        for model in light_helium_models:
+            event = Event(
+                agent="claude",
+                event="pre",
+                tool="invoke_subagent",
+                kind="subagent",
+                subagent_type=stype,
+                model=model,
+            )
+            assert guards.subagent_routing(event) is None, (
+                f"Expected invoke_subagent {stype} with '{model}' to be allowed"
+            )
+
+        for model in blocked_models:
+            event = Event(
+                agent="claude",
+                event="pre",
+                tool="invoke_subagent",
+                kind="subagent",
+                subagent_type=stype,
+                model=model,
+            )
+            reason = guards.subagent_routing(event)
+            assert reason is not None, (
+                f"Expected invoke_subagent {stype} with '{model}' to be blocked"
+            )
+            assert "gemini-helium-low/medium/high" in reason
+
+    # inherit remains strictly blocked for self, research, and researcher
+    for stype in ("self", "research", "researcher"):
+        for model in ("inherit", "INHERIT"):
+            event = Event(
+                agent="claude",
+                event="pre",
+                tool="invoke_subagent",
+                kind="subagent",
+                subagent_type=stype,
+                model=model,
+            )
+            reason = guards.subagent_routing(event)
+            assert reason is not None, (
+                f"Expected invoke_subagent {stype} with '{model}' to be blocked"
+            )
+            assert "gemini-helium-low/medium/high" in reason
+
+
 def test_swarm_add_and_model_require_light_model() -> None:
     blocked_models = (
         "",

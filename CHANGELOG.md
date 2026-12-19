@@ -4,6 +4,16 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.11.0] - 2026-12-19
+
+### Adicionado
+
+- **Suporte a `modelo leve` leve em `invoke_subagent` ([ADR-0053](docs/adr/0053-gemini-helium-in-invoke-subagent.md)):** atualiza `_is_light_antigravity` em `scripts/harness/guards.py` para aceitar `gemini-helium-low/medium/high`, `modelo leve (Low/Medium/High)` e `gemini-4-helium-*` em `invoke_subagent` (`self`, `research`, `researcher` e `implementer`), mantendo o bloqueio estrito de `xhigh`, `extra`, `inherit` (salvo escalada de `implementer`) e modelos pesados, com testes determinísticos em `tests/harness/test_guards.py`.
+
+### Alterado
+
+- **Mensagens de bloqueio, documentação e bump sincronizado para `0.11.0`:** atualiza as mensagens orientativas de `invoke_subagent`, `docs/agent-setup.md`, `README.md`, `tools/export_claude.py`, `tools/export_openbot.py`, `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `harness/baseline.json` e `CHANGELOG.md`.
+
 ## [0.10.0] - 2026-12-19
 
 ### Adicionado
