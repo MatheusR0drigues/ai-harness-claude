@@ -4,6 +4,21 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.10.0] - 2026-12-19
+
+### Adicionado
+
+- **Gates offline `stdlib-only` e validação real de specs ([ADR-0052](docs/adr/0052-post-audit-hardening-controls.md)):** adiciona o gate `py-alembic` (`check_alembic_migrations.py`) no pack `python`, o gate `github-workflows-lint` (`check_github_workflows.py`) no pack `github` e a validação do marcador real `VEREDITO: PASS` em `validate_spec.py` (espelhada em `plugin/scripts/validate_spec.py`, com `LEGACY_EXEMPT_SPECS` congelada nas 4 specs legadas).
+
+### Alterado
+
+- **Hardening de regras, skills e configuração:** atualiza diretrizes com fixtures brutas anonimizadas, Tailwind v4 `@layer components` e smoke visual Playwright (`1280x800` e `390x844`), checklist operacional Terraform com `tf-format` opt-in, inventário `app.routes` em Web-BFF, sidecars `.sha256` dinâmicos e `COPY` de `contracts/*.schema.json`, além de override Node monorepo em `harness.toml`.
+- **Bump sincronizado para `0.10.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `README.md` e `CHANGELOG.md`.
+
+### Corrigido
+
+- **Guarda Terraform e linters offline:** elimina falso positivo de `plan.json` fora de contexto Terraform em `terraform_guard.py` (com propagação de `effective_cwd`/`git show <ref>:`/`env -C` corrigida em `_skip_wrappers` e detecção de globs/subshell), fecha bypasses de *flow mapping*, case-sensitivity e permissões em `check_github_workflows.py`, e detecta ciclos desconexos em `check_alembic_migrations.py`.
+
 ## [0.9.0] - 2026-12-18
 
 ### Adicionado
