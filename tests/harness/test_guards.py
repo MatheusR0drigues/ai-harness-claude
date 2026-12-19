@@ -1401,6 +1401,10 @@ def test_swarm_add_and_model_require_light_model() -> None:
         "gemini-4-argon-low",
         "gemini-4-hydrogen-xhigh",
         "gemini-4-neon-high",
+        "gemini-helium-xhigh",
+        "Gemini Helium (Extra)",
+        "Gemini 4 Hydrogen (Extra)",
+        "gemini-pro-orchestrator-neon",
     )
     allowed_models = (
         "flash",
@@ -1416,6 +1420,10 @@ def test_swarm_add_and_model_require_light_model() -> None:
         "claude-sonnet-5-5-low",
         "claude-sonnet-5-5-medium",
         "claude-haiku-4-5",
+        "gemini-helium-low",
+        "gemini-helium-medium",
+        "gemini-helium-high",
+        "Gemini Helium (Medium)",
     )
     for action in ("add", "model", "Add", "MODEL"):
         for heavy in blocked_models:
@@ -1433,6 +1441,7 @@ def test_swarm_add_and_model_require_light_model() -> None:
             assert elapsed < 0.1, f"Guard took too long: {elapsed:.4f}s"
             assert reason is not None, f"Expected swarm action={action} model={heavy} to be blocked"
             assert "swarm" in reason
+            assert "gemini-helium-medium" in reason
             assert "gemini-4-hydrogen-medium" in reason
 
         for light in allowed_models:

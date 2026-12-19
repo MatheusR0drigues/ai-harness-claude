@@ -23,6 +23,7 @@ Quatro fases em ordem: `Specify -> Design -> Tasks -> Implement`. Nunca inicie u
 
 Você atua como coordenador: delega aos subagentes passando sempre o **caminho absoluto da worktree/workspace** (para uso obrigatório em `Read`/`Edit`/`Write`), grava os documentos, executa os gates e pede aprovação ao usuário. Os subagentes devolvem seus relatórios diretamente ao coordenador (usando apenas o `conversationId` UUID exato do coordenador, nunca `"parent"` nem UUID inventado; ou devolvendo o relatório completo na saída final do turno quando o runtime já entrega automaticamente ao pai). Sem suporte a subagentes, execute os papéis em sequência lendo o arquivo de cada um como instrução de papel e releia o diff do zero na avaliação (regra `behavior.md`, seção 8).
 
+- **Independência na revisão:** Sessões no mesmo contexto **não substituem** a revisão independente em contexto novo via `code-reviewer` (mais `security-auditor` em superfícies sensíveis) no Tier 2.
 - **Teto de concorrência:** limite a concorrência a no máximo `3` subagentes somente leitura simultâneos (`researcher` ou `Explore`) para perguntas disjuntas. Na fase `Implement`, use estritamente `1` subagente `implementer` por vez (1 tarefa por vez em ordem sequencial). Proibido paralelismo em lote mecânico.
 
 ## Validador de Specs

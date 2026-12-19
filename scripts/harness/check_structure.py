@@ -136,6 +136,7 @@ READ_ONLY_AGENTS = frozenset(
     }
 )
 AUDITOR_AGENTS = frozenset({"code-reviewer", "security-auditor"})
+AGENT_MODELS = frozenset({"inherit", "flash", "flash_lite", "pro"})
 VERDICT_TERMS = ("PASS", "FAIL", "blocker", "major", "minor")
 SHARED_SCRIPTS = ("check_secrets.py", "validate_spec.py")
 CORE_SKILL_NAMES = frozenset(

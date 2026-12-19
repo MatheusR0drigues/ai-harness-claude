@@ -4,6 +4,22 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.9.0] - 2026-12-18
+
+### Adicionado
+
+- **Suporte a `modelo leve` e trava de esforço em `/swarm` ([ADR-0051](docs/adr/0051-gemini-helium-routing-and-guard-evolution.md)):** suporte a `gemini-helium-*` (até `high`) e bloqueio de variantes `extra` e `xhigh` na guarda `subagent_routing` (`scripts/harness/guards.py`), com atualização das mensagens orientativas sem ecoar `event.content`.
+- **Frontmatter nativo `model:` e validação `AGENT_MODELS`:** declaração explícita de `model:` nos 4 subagentes de tier fixo (`researcher` -> `haiku`; `planner`, `code-reviewer` e `security-auditor` -> `inherit`) e validação estática em `scripts/harness/check_structure.py` (permitindo omissão de `model:` em `implementer.md` para escalonamento dinâmico).
+
+### Alterado
+
+- **Evolução de governança para Roteamento de Modelos:** atualização das regras, skills e documentação para Roteamento de Modelos (`modelo leve` e consciência de limites do `sessão única` com revisão independente obrigatória via `code-reviewer` + `security-auditor` no Tier 2), acompanhada de traduções contextuais nos exportadores `tools/export_claude.py` e `tools/export_openbot.py`.
+- **Bump sincronizado para `0.9.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `README.md` e `CHANGELOG.md`.
+
+### Corrigido
+
+- **Validação de porta HTTPS padrão explícita `:443`:** correção em `_is_allowed_https_host_port` (`tools/fetch_antigravity_changelog.py`) para aceitar a porta padrão `:443` nos hosts HTTPS permitidos do coletor de changelog.
+
 ## [0.8.0] - 2026-12-16
 
 ### Adicionado
