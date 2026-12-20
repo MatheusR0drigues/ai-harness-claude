@@ -421,9 +421,9 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.11.0"
+    assert doctor.KIT_VERSION == "0.12.0"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.11.0 (standalone)"
+        "kit-version", True, "ai-harness 0.12.0 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -434,8 +434,8 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.11.0" in out
-    assert "[PASS] kit-version: ai-harness 0.11.0 (standalone)" in out
+    assert "0.12.0" in out
+    assert "[PASS] kit-version: ai-harness 0.12.0 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
 

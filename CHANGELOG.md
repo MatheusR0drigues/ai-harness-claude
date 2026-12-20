@@ -4,6 +4,17 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.12.0] - 2026-12-20
+
+### Adicionado
+
+- **Sincronização determinística entre sessões (`synced-spec-handoff`, [ADR-0054](docs/adr/0054-synced-spec-handoff-and-session-ledger.md)):** adiciona `plugin/scripts/spec_sync.py` (`stdlib-only`) com Sync Ledger JSON fora do Git (`init`, `update`, `status`), validação criptográfica em disco de sidecars `.sha256` normalizados em LF e continuidade de ondas (`parity`), watcher zero-token compatível com `fullyIdle: false` (`watch`), despacho loopback com política anti-SSRF (`dispatch`), fechamento coordenado de PRs com cross-reference mútua (`record-pr`, `pr-links`) e retomada determinística (`resume-hint`), além das suítes `tests/harness/test_spec_sync.py` e `tests/harness/test_spec_sync_antigravity.py`.
+
+### Alterado
+
+- **Skills e paridade nos exportadores:** enriquece cirurgicamente `spec-driven`, `cross-repo-handoff`, `git-worktree-flow` e `specs` (`progress.md`) mantendo exatamente `44` skills e `CORE_SKILL_NAMES` inalterados, e estende `tools/export_claude.py` e `tools/export_openbot.py` com `_adapt_spec_sync_py` (`_must_replace`), traduções de prosa/caminhos e bloqueio case-insensitive de vazamentos entre plataformas.
+- **Bump sincronizado para `0.12.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `scripts/harness/doctor.py` (`KIT_VERSION`) e `CHANGELOG.md`, com atualização da baseline de integridade (`harness/baseline.json`, ADR-0014).
+
 ## [0.11.0] - 2026-12-19
 
 ### Adicionado
