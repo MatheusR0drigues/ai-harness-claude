@@ -4,6 +4,13 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.12.1] - 2026-12-20
+
+### Alterado
+
+- **Motion Graphics nas skills de vídeo (`product-video-tutorial` e `changelog-patch-notes`):** enriquece `SKILL.md`, `references/architecture-and-adapters.md`, `references/motion-audio-and-qa.md` e `plugin/skills/changelog-patch-notes/SKILL.md` com física M3E (*Spatial Springs* Standard/Expressive vs. *Effects Springs* `ζ = 1,0`, `transform-origin` e pico de SFX), motion graphics nativos em HTML/CSS/SVG com fallback `PNG` estático, nitidez anti-aliasing de ícones/SVG (`geometricPrecision`, traço `>= 2 px` e supersampling `2x`), *stagger* de `4–6` frames, Bento Grids, Simplified UI (`SUI`), revelação progressiva de gráficos, SVG animado, matriz de módulos programáticos opcionais em segmentos `CFR` isolados / `.otio`, ritmo visual, acabamento `16 bpc`, `J-cuts`/`L-cuts`, Kit Multi-Cut e `Teste Mudo` no Estágio 2 de QA, mantendo `44` skills e `external_requirements` inalterado, com novos testes determinísticos em `tests/harness/test_product_video_skill.py`.
+- **Bump sincronizado para `0.12.1`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `scripts/harness/doctor.py` (`KIT_VERSION`) e `CHANGELOG.md`, com atualização humana da baseline de integridade (`harness/baseline.json`, [ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.12.0] - 2026-12-20
 
 ### Adicionado
