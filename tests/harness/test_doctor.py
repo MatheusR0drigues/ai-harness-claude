@@ -421,9 +421,9 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.13.0"
+    assert doctor.KIT_VERSION == "0.14.0"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.13.0 (standalone)"
+        "kit-version", True, "ai-harness 0.14.0 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -434,8 +434,8 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.13.0" in out
-    assert "[PASS] kit-version: ai-harness 0.13.0 (standalone)" in out
+    assert "0.14.0" in out
+    assert "[PASS] kit-version: ai-harness 0.14.0 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
 
@@ -566,3 +566,105 @@ def test_doctor_ecosystem_check_conditional_and_sha256_lf_verified(tmp_path: Pat
         )
         assert not sym_checks["ecosystem"].ok
         assert "symlink" in sym_checks["ecosystem"].detail
+
+
+def test_doctor_check_ecosystem_validates_spec_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import config
+
+    repo = tmp_path / "repo"
+    cfg_path = write_repo(
+        repo,
+        '[project]\nname = "orders-api"\n\n'
+        '[ecosystem]\nname = "orders-api"\nrole = "hybrid"\n'
+        'owned_edges = ["orders-to-storefront"]\n',
+    )
+    write_core_bundle(repo)
+    cfg = config.load(cfg_path)
+    lock_path = repo / ".spec-lock.json"
+
+    valid_lock = {
+        "schema_version": "xrepo-lock-v1",
+        "edges": {
+            "orders-to-storefront": {
+                "owner_repo": "orders-api",
+                "interaction_class": "api_data",
+                "contract_digest": "jcs-sha256-v1:" + ("a" * 64),
+                "anchor_ref": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "sealed_stage": "post_merge",
+                "updated_at": "2026-12-21T12:00:00Z",
+            }
+        },
+    }
+    lock_path.write_text(json.dumps(valid_lock), encoding="utf-8")
+    valid_check = doctor.check_ecosystem(repo, cfg)
+    assert valid_check.name == "ecosystem"
+    assert valid_check.ok is True
+
+    lock_path.write_text("{invalid json", encoding="utf-8")
+    invalid_json_check = doctor.check_ecosystem(repo, cfg)
+    assert invalid_json_check.ok is False
+
+    lock_path.write_text(json.dumps(valid_lock), encoding="utf-8")
+    orig_is_symlink = Path.is_symlink
+
+    def fake_is_symlink(self: Path) -> bool:
+        return True if self.name == ".spec-lock.json" else orig_is_symlink(self)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "is_symlink", fake_is_symlink)
+        sym_check = doctor.check_ecosystem(repo, cfg)
+    assert sym_check.ok is False
+    assert "symlink" in sym_check.detail.lower()
+
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps(valid_lock), encoding="utf-8")
+    orig_resolve = Path.resolve
+
+    def fake_resolve(self: Path, strict: bool = False) -> Path:
+        return outside if self.name == ".spec-lock.json" else orig_resolve(self, strict=strict)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "resolve", fake_resolve)
+        escape_check = doctor.check_ecosystem(repo, cfg)
+    assert escape_check.ok is False
+    assert "escape" in escape_check.detail.lower()
+
+    for mutable_anchor in ("main", "master", "latest", "HEAD", "refs/heads/main", "origin/main"):
+        bad_lock = {
+            "schema_version": "xrepo-lock-v1",
+            "edges": {
+                "orders-to-storefront": {
+                    "owner_repo": "orders-api",
+                    "interaction_class": "api_data",
+                    "contract_digest": "jcs-sha256-v1:" + ("a" * 64),
+                    "anchor_ref": mutable_anchor,
+                    "sealed_stage": "post_merge",
+                    "updated_at": "2026-12-21T12:00:00Z",
+                }
+            },
+        }
+        lock_path.write_text(json.dumps(bad_lock), encoding="utf-8")
+        anchor_check = doctor.check_ecosystem(repo, cfg)
+        assert anchor_check.ok is False
+        assert mutable_anchor.lower() in anchor_check.detail.lower()
+
+    for invalid_anchor in ("../escape", "tag\\bad", "v1.0 bad", "v1.0\x00bad"):
+        bad_lock = {
+            "schema_version": "xrepo-lock-v1",
+            "edges": {
+                "orders-to-storefront": {
+                    "owner_repo": "orders-api",
+                    "interaction_class": "api_data",
+                    "contract_digest": "jcs-sha256-v1:" + ("a" * 64),
+                    "anchor_ref": invalid_anchor,
+                    "sealed_stage": "post_merge",
+                    "updated_at": "2026-12-21T12:00:00Z",
+                }
+            },
+        }
+        lock_path.write_text(json.dumps(bad_lock), encoding="utf-8")
+        anchor_check = doctor.check_ecosystem(repo, cfg)
+        assert anchor_check.ok is False
+        assert "anchor_ref" in anchor_check.detail.lower()

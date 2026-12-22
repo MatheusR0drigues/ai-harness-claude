@@ -4,6 +4,19 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.14.0] - 2026-12-21
+
+### Adicionado
+
+- **Specs cross-repo híbridas/federadas, JCS `jcs-sha256-v1` e Selagem em Dois Tempos ([ADR-0058](docs/adr/0058-cross-repo-spec-and-human-dag.md)):** evolui `[ecosystem]` em `scripts/harness/config.py` (`role = "hybrid"`, `control_repo`, `owned_edges`, `consumed_edges`, `communicates_with`, `conformance_profiles`) e `_verify_spec_lock_file` em `scripts/harness/doctor.py`; adiciona validação de `spec.meta.json` (`xrepo-spec-meta-v1`), `.spec-lock.json` (`xrepo-lock-v1`), 4 classes taxonômicas (`api_data`, `bidirectional`, `semantic_state`, `fanout_1_to_n`), canonicalizador JSON determinístico `stdlib-only` `jcs-sha256-v1`, `--seal-lock` (rejeitando âncoras mutáveis e conflito `stale base_contract_digest`) e proteção do índice gerado `docs/context/ecosystem-contracts.md` em `scripts/harness/validate_spec.py` (espelhado byte-idêntico em `plugin/scripts/validate_spec.py`).
+- **Handoff Brief extrativo e classificador `--risk-tier` *fail-closed*:** adiciona `--emit-handoff` (`<= 1500` tokens estimados, bloqueio de caminhos absolutos locais, segredos e EchoLeak) e `--risk-tier` (`TIER_1_HOTL` somente para `role == "consumer"` com as 5 pré-condições `P1..P5` simultâneas, mantendo `## Segurança`, `verify`, revisão independente e Gate Humano de PR obrigatórios) em `validate_spec.py`.
+- **Nós humanos explícitos `- _Executor: humano_` e pausa `WAITING_HUMAN`:** adiciona `Task.executor` e guarda de sincronia contra `[x]` com antecessor obrigatório pendente em `validate_spec.py`; adiciona `DagTask.executor`, pausa imediata sem invocar `execute_fn`/`verify_fn` (`attempt=0`) e código de saída dedicado `3` em `DAG_RUNNER_PY` / `SPEC_DAG_RUNNER_PY` (`tools/_openbot_templates.py`), com cobertura determinística em `tests/harness/test_cross_repo_spec_and_dag.py` e `tests/harness/test_openbot_dialect_and_dag.py`.
+
+### Alterado
+
+- **Runtime enxuto no `plugin/scripts/spec_sync.py` e paridade de governança:** adiciona `--spec-meta`, `--contract-digest`, `--touched-edge` e papel `hybrid` em `spec_sync.py` sem lógica JCS ou `--risk-tier` (esquema v1 retrocompatível), atualiza `plugin/skills/spec-driven/SKILL.md` (`< 24000` bytes), `resources/{tasks,progress}.md` (`<= 45` linhas), `plugin/skills/cross-repo-handoff/SKILL.md` e `plugin/agents/{planner,implementer,code-reviewer}.md`, e garante paridade nos exportadores `tools/export_claude.py` e `tools/export_openbot.py`.
+- **Bump sincronizado para `0.14.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `scripts/harness/doctor.py` (`KIT_VERSION`) e `CHANGELOG.md`, mantendo `scripts/harness/cli.py` intocado ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)) e atualização de `harness/baseline.json` planejada como nó humano (`- _Executor: humano_`, [ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.13.0] - 2026-12-21
 
 ### Adicionado
