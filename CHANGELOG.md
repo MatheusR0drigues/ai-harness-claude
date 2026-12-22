@@ -4,6 +4,17 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.16.0] - 2026-12-22
+
+### Adicionado
+
+- **Fluxo multi-repositório de auditoria e entrega ([ADR-0059](docs/adr/0059-ecosystem-audit-and-delivery-workflow.md)):** adiciona `plugin/scripts/ecosystem_ops.py` (`stdlib-only`, sem `shell=True`, com subcomandos `gh-issues`, `git-parity`, `batch-plan` e `cleanup-worktrees`), isolamento de credenciais em memória via `--gh-user` (sem `gh auth switch`), redação `[REDACTED]`, delimitadores `[UNTRUSTED-GITHUB-DATA]` + neutralização anti-EchoLeak, detecção de *hotspots* (*single-writer* com `max_executors_per_repo = 1`), ordenação topológica de `cross_repo_deps` e remoção segura em `--dry-run` padrão (`git worktree remove` + `git branch -d`), acompanhados das 2 skills `standalone` `ecosystem-audit-triage` e `ecosystem-delivery-orchestrator` (com 4 arquivos em `references/`) e suíte determinística em `tests/harness/test_ecosystem_ops.py`.
+
+### Alterado
+
+- **Catálogo (`47` skills / `15` `standalone`) e paridade nos exportadores:** registra `ecosystem-audit-triage` e `ecosystem-delivery-orchestrator` em `harness/catalog.toml` com `detect_hints = ["docs/context/ecosystem-contracts.md"]` e `external_requirements = ["gh (opcional)", "terraform (opcional)"]` (mantendo `CORE_SKILL_NAMES` em `6`, os `15` packs existentes e `scripts/harness/catalog.py` intactos), atualiza `plugin/rules/CLAUDE.md` (`+1` linha no Mapa do Plugin), `plugin/skills/harness-setup/SKILL.md`, `plugin/plugin.json`, `docs/CATALOG.md`, `README.md`, `tools/export_claude.py` e `tools/export_openbot.py` (incluindo rewrite de `ecosystem_ops.py` e tradução de orquestração multi-repo).
+- **Bump sincronizado para `0.16.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `scripts/harness/doctor.py` (`KIT_VERSION`) e `CHANGELOG.md`, mantendo `scripts/harness/cli.py` ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)) e `harness/baseline.json` (refresh humano via `check_tamper.py --update`, [ADR-0014](docs/adr/0014-tamper-detection-baseline.md)) preservados.
+
 ## [0.15.1] - 2026-12-22
 
 ### Adicionado

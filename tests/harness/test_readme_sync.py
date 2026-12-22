@@ -64,8 +64,9 @@ def test_catalog_skill_counts_and_web_ui_sync() -> None:
     assert "Claude Code" in plugin_manifest["description"]
 
     catalog_doc = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
-    assert "## Skills do Catálogo (`45` em `plugin/skills/`)" in catalog_doc
+    assert "## Skills do Catálogo (`47` em `plugin/skills/`)" in catalog_doc
     assert "### Regime `constellation` (`22`, vinculadas a packs)" in catalog_doc
+    assert "### Regime `standalone` (`15`, avulsas via `--skills`)" in catalog_doc
 
     web_ui_catalog_row = next(
         (line for line in catalog_doc.splitlines() if line.startswith("| `web-ui` |")), ""
@@ -105,8 +106,48 @@ def test_catalog_skill_counts_and_web_ui_sync() -> None:
     assert "`frontend-visual-craft`" in dtcg_row
     assert "`frontend-visual-craft`" in dataviz_row
 
-    assert "45 skills" in README
-    assert "plugin/skills/` (45)" in README
+    triage_row = next(
+        (
+            line
+            for line in catalog_doc.splitlines()
+            if line.startswith("| `ecosystem-audit-triage` | `standalone`")
+        ),
+        "",
+    )
+    delivery_row = next(
+        (
+            line
+            for line in catalog_doc.splitlines()
+            if line.startswith("| `ecosystem-delivery-orchestrator` | `standalone`")
+        ),
+        "",
+    )
+    cross_repo_row = next(
+        (line for line in catalog_doc.splitlines() if line.startswith("| `cross-repo-handoff` |")),
+        "",
+    )
+    assert "`ecosystem-delivery-orchestrator`" in triage_row
+    assert "`ecosystem-audit-triage`" in delivery_row
+    assert "`ecosystem-audit-triage`" in cross_repo_row
+    assert "`ecosystem-delivery-orchestrator`" in cross_repo_row
+
+    ext_req_section = catalog_doc.split("### Pré-requisitos Externos Declarados", 1)[1].split(
+        "### Regime `meta`", 1
+    )[0]
+    for skill_name in ("ecosystem-audit-triage", "ecosystem-delivery-orchestrator"):
+        req_row = next(
+            (
+                line
+                for line in ext_req_section.splitlines()
+                if line.startswith(f"| `{skill_name}` |")
+            ),
+            "",
+        )
+        assert "`gh (opcional)`" in req_row
+        assert "`terraform (opcional)`" in req_row
+
+    assert "47 skills" in README
+    assert "plugin/skills/` (47)" in README
     web_ui_readme_row = next(
         (line for line in README.splitlines() if line.startswith("| `web-ui` |")), ""
     )
