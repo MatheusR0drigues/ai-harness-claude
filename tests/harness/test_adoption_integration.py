@@ -27,7 +27,7 @@ SOURCE_CLI = REPO_ROOT / "scripts" / "harness" / "cli.py"
 AGENTS_TEMPLATE = REPO_ROOT / "harness" / "templates" / "CLAUDE.md"
 HOOKS_REL = ".claude/settings.json"
 HOOKS_TAMPER = f"modified protected harness file: {HOOKS_REL}"
-KIT_PRE_COMMAND = 'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook pre --agent claude'
+KIT_PRE_COMMAND = 'python "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py" hook pre --agent claude'
 THIRD_PARTY_PRE: dict[str, Any] = {
     "matcher": "Bash",
     "hooks": [
@@ -104,7 +104,7 @@ def _run_init(target: Path) -> subprocess.CompletedProcess[str]:
 
 
 def _run_sensor(target: Path, script: str, *args: str) -> subprocess.CompletedProcess[str]:
-    return _run(target, f"scripts/harness/{script}", *args)
+    return _run(target, f".harness/runtime/{script}", *args)
 
 
 def _write(root: Path, relative: str, text: str) -> None:
@@ -225,6 +225,11 @@ def test_sensors_pass_after_init(adopted: Path, sensor: tuple[str, ...]) -> None
 
 
 def test_tamper_passes_after_init(adopted: Path) -> None:
+    assert not (adopted / "scripts").exists()
+    assert not (adopted / "harness").exists()
+    assert (adopted / ".harness" / "config.toml").is_file()
+    assert (adopted / ".harness" / "core.toml").is_file()
+    assert (adopted / ".harness" / "baseline.json").is_file()
     proc = _run_sensor(adopted, "check_tamper.py")
 
     assert proc.returncode == 0, proc.stdout + proc.stderr

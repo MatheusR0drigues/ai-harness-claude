@@ -163,6 +163,31 @@ def test_catalog_skill_counts_and_web_ui_sync() -> None:
     assert "`frontend-visual-craft`" in web_ui_setup_row
 
 
+def test_readme_and_install_guide_document_dotdir_consumer_and_source_layout() -> None:
+    """Requisito 10.2: README and INSTALL_WITH_AGENT document `.harness/` vs source."""
+    for expected in (
+        "<alvo>/.harness/",
+        "<alvo>/.harness/config.toml",
+        "<alvo>/.harness/core.toml",
+        "<alvo>/.harness/baseline.json",
+        "<alvo>/.harness/runtime/",
+        "python .harness/runtime/doctor.py",
+        "python .harness/runtime/verify.py",
+        "`scripts/harness/`",
+    ):
+        assert expected in README, f"README.md missing {expected}"
+
+    install_guide = (ROOT / "INSTALL_WITH_AGENT.md").read_text(encoding="utf-8")
+    for expected in (
+        "<caminho-do-ai-harness-claude>/scripts/harness/cli.py init",
+        "cli.py init --recommend --target <repo> --json",
+        "python .harness/runtime/doctor.py",
+        "python .harness/runtime/verify.py",
+        ".harness/config.toml",
+    ):
+        assert expected in install_guide, f"INSTALL_WITH_AGENT.md missing {expected}"
+
+
 def test_catalog_skill_counts_and_five_core_agents_sync() -> None:
     """Requisito 7.2: manifestos e docs sincronizados com 49 skills e 5 subagentes core."""
     retired = (

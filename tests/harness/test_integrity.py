@@ -356,3 +356,32 @@ def test_import_failure_helper_exercises_regex_error(tmp_path: Path) -> None:
     broken.write_text("import re\nre.compile('[')\n", encoding="utf-8")
 
     assert isinstance(import_failure(broken), re.error)
+
+
+def test_dotdir_cli_recovers_preimage_after_name_error(tmp_path: Path) -> None:
+    root, state = tmp_path / "repo", tmp_path / "state"
+    runtime_dir = root / ".harness" / "runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    cli_copy = runtime_dir / "cli.py"
+    cli_copy.write_bytes(Path(cli.__file__).resolve().read_bytes())
+    target = runtime_dir / "guards.py"
+    target.write_text("VALUE = 1\n", encoding="utf-8")
+
+    spec = importlib.util.spec_from_file_location("dotdir_cli_integrity_test", cli_copy)
+    assert spec is not None and spec.loader is not None
+    dotdir_cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dotdir_cli)
+
+    dotdir_cli.prepare_integrity_snapshot((str(target),), "session", root, state, now=100.0)
+    target.write_text("MISSING_NAME\n", encoding="utf-8")
+    error = import_failure(target)
+
+    recovered, message = dotdir_cli.recover_integrity_snapshot(
+        error, root, state, now=101.0, import_fn=no_import
+    )
+
+    assert recovered, message
+    assert dotdir_cli.RUNTIME_REL == ".harness/runtime"
+    assert "guards.py" in message
+    assert target.read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert not list(state.glob("integrity-*.json"))

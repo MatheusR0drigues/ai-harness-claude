@@ -57,7 +57,7 @@ DESCRIPTION_MIN, DESCRIPTION_MAX = 30, 1024
 RULE_TRIGGERS = ("always_on", "model_decision", "glob", "manual")
 RULE_MAX_BYTES = 24_000  # Keep rule files strictly below 24 KB for lean context
 PATH_REF = re.compile(
-    r"`((?:\.claude|scripts|tests|docs|harness|tools|plugin|specs|contracts|schemas)/[^`\s<>*{}]*)`"
+    r"`((?:\.claude|\.harness|scripts|tests|docs|harness|tools|plugin|specs|contracts|schemas)/[^`\s<>*{}]*)`"
 )
 MD_LINK_REF = re.compile(r"\]\(([^)\s]+)\)")
 STANDALONE_OPTIONAL_PREFIXES = (
@@ -66,6 +66,7 @@ STANDALONE_OPTIONAL_PREFIXES = (
     "contracts/",
     "schemas/",
     "docs/context/",
+    "docs/adr/",
     "docs/links.txt",
     "plugin/",
 )
@@ -73,6 +74,10 @@ PROJECT_RULE_FILES = frozenset(f"{name}.md" for name in config.INIT_TEMPLATE_NAM
 
 HOOKS_FILE = dialect.HOOKS_REL
 CLI = "scripts/harness/cli.py"
+_KNOWN_CLI_RELS = (
+    (config.SOURCE_LAYOUT.runtime_rel / "cli.py").as_posix(),
+    (config.DOTDIR_LAYOUT.runtime_rel / "cli.py").as_posix(),
+)
 AGENT = "claude"
 HOOK_EVENTS = dialect.RENDERED_EVENTS  # hook event -> harness CLI event, in render order
 TOOL_EVENTS = dialect.TOOL_EVENTS
@@ -83,6 +88,10 @@ PROJECT_DIR = "${CLAUDE_PROJECT_DIR}"
 HARNESS_COMMAND = re.compile(
     r'python3? "\$\{CLAUDE_PROJECT_DIR\}/scripts/harness/cli\.py"'
     r" hook [\w-]+ --agent claude",
+    re.ASCII,
+)
+PACK_HOOK_COMMAND_RE = re.compile(
+    r'python3? "\$\{CLAUDE_PROJECT_DIR\}/\.harness/packs/[a-z0-9-]+/scripts/[A-Za-z0-9_.-]+\.py"',
     re.ASCII,
 )
 KIT_COMMAND_FORM = f'python "{PROJECT_DIR}/{CLI}" hook <event> --agent {AGENT}'
@@ -307,7 +316,7 @@ def check_rule_file(path: Path, root: Path) -> list[str]:
         errors.append(f"{where}: globs is forbidden in Claude Code rules (use paths:)")
     if "paths" in meta:
         paths_field = meta.get("paths")
-        if paths_field == [] or paths_field == "[]":
+        if not isinstance(paths_field, list) or not paths_field:
             errors.append(f"{where}: paths must be a non-empty list")
     return errors
 
@@ -315,7 +324,7 @@ def check_rule_file(path: Path, root: Path) -> list[str]:
 def check_rules(root: Path) -> list[str]:
     return [
         error
-        for path in sorted((root / ".claude" / "rules").glob("*.md"))
+        for path in sorted((root / ".claude" / "rules").rglob("*.md"))
         for error in check_rule_file(path, root)
     ]
 
@@ -377,7 +386,7 @@ def guidance_files(root: Path) -> Iterator[Path]:
     for name in ("CLAUDE.md", "README.md"):
         if (root / name).is_file():
             yield root / name
-    yield from sorted((root / ".claude" / "rules").glob("*.md"))
+    yield from sorted((root / ".claude" / "rules").rglob("*.md"))
     yield from sorted((root / ".claude" / "skills").glob("*/**/*.md"))
     yield from sorted((root / "docs").glob("*.md"))
     yield from sorted((root / "docs" / "context").glob("*.md"))
@@ -387,14 +396,37 @@ def _is_standalone_kit_guidance(path: Path, root: Path) -> bool:
     rel_path = rel(path, root)
     if rel_path.startswith(".claude/skills/"):
         return True
+    if rel_path.startswith((".claude/rules/core/", ".claude/rules/packs/")):
+        return True
+    if rel_path.startswith(".claude/rules/project/"):
+        return False
     if rel_path.startswith(".claude/rules/"):
         return path.name not in PROJECT_RULE_FILES
+    return False
+
+
+def _dotdir_equivalent_exists(root: Path, ref: str, layout: config.Layout) -> bool:
+    """Allow kit-owned plugin guidance to name source paths whose `.harness/` target exists."""
+    if layout != config.DOTDIR_LAYOUT:
+        return False
+    if ref.startswith("harness/"):
+        return (root / ".harness" / ref.removeprefix("harness/")).exists()
+    if ref.startswith("scripts/harness/"):
+        return (root / ".harness" / "runtime" / ref.removeprefix("scripts/harness/")).exists()
+    if ref.startswith(".claude/rules/"):
+        rel_rule = ref.removeprefix(".claude/rules/")
+        if "/" not in rel_rule:
+            return any(
+                (root / ".claude" / "rules" / bucket / rel_rule).exists()
+                for bucket in ("core", "packs", "project")
+            )
     return False
 
 
 def check_references(root: Path) -> list[str]:
     errors: list[str] = []
     is_standalone = not (root / PLUGIN / "plugin.json").is_file()
+    layout = config.detect_layout(root)
     for path in guidance_files(root):
         text = read(path)
         rel_path = rel(path, root)
@@ -404,7 +436,9 @@ def check_references(root: Path) -> list[str]:
             r
             for r in refs
             if not (root / r).exists()
+            and not (is_standalone and r == "docs/adr/")
             and not (relax_kit and r.startswith(STANDALONE_OPTIONAL_PREFIXES))
+            and not (relax_kit and _dotdir_equivalent_exists(root, r, layout))
         }
         missing_links = {
             r
@@ -470,18 +504,57 @@ def _path_tokens(command: str) -> list[str]:
     return tokens
 
 
-def _check_command(command: str, label: str, root: Path) -> list[str]:
+def _cli_rel_for(layout: config.Layout) -> str:
+    return (layout.runtime_rel / "cli.py").as_posix()
+
+
+def _harness_command_re(cli_rel: str) -> re.Pattern[str]:
+    return re.compile(
+        rf'python3? "\$\{{CLAUDE_PROJECT_DIR\}}/{re.escape(cli_rel)}"'
+        rf" hook [\w-]+ --agent {re.escape(AGENT)}",
+        re.ASCII,
+    )
+
+
+def _hint(layout: config.Layout) -> str:
+    if layout == config.SOURCE_LAYOUT:
+        return HINT
+    cli_rel = _cli_rel_for(layout)
+    return (
+        "Fix the files listed above. Keep CLAUDE.md a short map (detail goes to rules or skills), "
+        "keep every rule below 24000 bytes with valid front matter, "
+        "wire .claude/settings.json with "
+        f'`python "${{CLAUDE_PROJECT_DIR}}/{cli_rel}" hook <event> '
+        f"--agent {AGENT}` and "
+        "keep plugin/ free of private-domain and other-IDE content. Never edit this gate to make "
+        "it pass."
+    )
+
+
+def _check_command(
+    command: str,
+    label: str,
+    root: Path,
+    *,
+    cli_rel: str = CLI,
+    harness_command: re.Pattern[str] | None = None,
+) -> list[str]:
     """Rules every hook command obeys (CWD = repository root)."""
     errors: list[str] = []
+    expected = HARNESS_COMMAND if harness_command is None else harness_command
     if any(ord(c) < 32 or 127 <= ord(c) <= 159 or (c.isspace() and c != " ") for c in command):
         errors.append(
             f"{label}: commands must not contain control characters or non-ASCII "
             "whitespace (the shell does not split on them)"
         )
-    if '"' in command and not HARNESS_COMMAND.fullmatch(command.strip(" ")):
+    stripped = command.strip(" ")
+    allowed_quoted = expected.fullmatch(stripped) or (
+        cli_rel == ".harness/runtime/cli.py" and PACK_HOOK_COMMAND_RE.fullmatch(stripped)
+    )
+    if '"' in command and not allowed_quoted:
         errors.append(
             f"{label}: commands must contain no double quotes except the kit command "
-            f"`{KIT_COMMAND_FORM}`"
+            f'`python "{PROJECT_DIR}/{cli_rel}" hook <event> --agent {AGENT}`'
         )
     for token in _path_tokens(command):
         normalized = token.replace("\\", "/")
@@ -491,13 +564,16 @@ def _check_command(command: str, label: str, root: Path) -> list[str]:
 
 
 def _check_harness_call(
-    command: str, event: str, matcher: str | None, label: str
+    command: str, event: str, matcher: str | None, label: str, *, cli_rel: str = CLI
 ) -> tuple[str | None, list[str]]:
     """Validate one harness CLI call; return the harness event it wires (None if invalid)."""
     errors: list[str] = []
     call = HOOK_CALL.search(command)
     if call is None:
-        return None, [f"{label}: harness call must be `{KIT_COMMAND_FORM}`"]
+        return None, [
+            f"{label}: harness call must be "
+            f'`python "{PROJECT_DIR}/{cli_rel}" hook <event> --agent {AGENT}`'
+        ]
     cli_event, agent = call.groups()
     expected = HOOK_EVENTS.get(event)
     if expected is None:
@@ -516,7 +592,13 @@ def _check_harness_call(
     return (cli_event if not errors else None), errors
 
 
-def _check_entry(entry: dialect.HookEntry, root: Path) -> tuple[list[str], int]:
+def _check_entry(
+    entry: dialect.HookEntry,
+    root: Path,
+    *,
+    cli_rel: str = CLI,
+    harness_command: re.Pattern[str] | None = None,
+) -> tuple[list[str], int]:
     """Errors of one handler entry and how many valid harness CLI calls it holds.
 
     Every command that calls the CLI obeys the harness rules, kit entry or not (D17); the
@@ -529,23 +611,40 @@ def _check_entry(entry: dialect.HookEntry, root: Path) -> tuple[list[str], int]:
         errors = dialect.third_party_errors(entry)
     event = entry.event
     entry_label = entry.label
+    expected_command = HARNESS_COMMAND if harness_command is None else harness_command
     calls = 0
     for command in entry.commands:
-        calls_cli = CLI in command.replace("\\", "/")
+        normalized_cmd = command.replace("\\", "/")
+        calls_cli = cli_rel in normalized_cmd or any(
+            candidate in normalized_cmd for candidate in _KNOWN_CLI_RELS
+        )
         command_errors: list[str] = []
         if calls_cli or entry.owner == "kit" or dialect.QUOTES_RULE_APPLIES_TO_THIRD_PARTY:
-            command_errors += _check_command(command, entry_label, root)
+            command_errors += _check_command(
+                command,
+                entry_label,
+                root,
+                cli_rel=cli_rel,
+                harness_command=expected_command,
+            )
         if calls_cli:
             harness_event, call_errors = _check_harness_call(
-                command, event, entry.matcher, entry_label
+                command, event, entry.matcher, entry_label, cli_rel=cli_rel
             )
             command_errors += call_errors
-            if not command_errors and not HARNESS_COMMAND.fullmatch(command.strip(" ")):
+            if cli_rel not in normalized_cmd or (
+                not command_errors and not expected_command.fullmatch(command.strip(" "))
+            ):
+                migrate_hint = (
+                    f"; run `python {cli_rel} init --force` to migrate"
+                    if command.strip(" ") in dialect.LEGACY_KIT_COMMANDS
+                    else ""
+                )
                 command_errors.append(
                     f"{entry_label}: harness call must be exactly "
-                    f'`python "{PROJECT_DIR}/{CLI}" hook {HOOK_EVENTS[event]} '
+                    f'`python "{PROJECT_DIR}/{cli_rel}" hook {HOOK_EVENTS[event]} '
                     f"--agent {AGENT}`"
-                    + (MIGRATE_HINT if command.strip(" ") in dialect.LEGACY_KIT_COMMANDS else "")
+                    f"{migrate_hint}"
                 )
             if harness_event is not None and not command_errors:
                 calls += 1
@@ -554,9 +653,12 @@ def _check_entry(entry: dialect.HookEntry, root: Path) -> tuple[list[str], int]:
 
 
 def check_hooks(root: Path) -> list[str]:
+    layout = config.detect_layout(root)
+    cli_rel = _cli_rel_for(layout)
+    harness_command = _harness_command_re(cli_rel)
     path = root / HOOKS_FILE
     if not path.is_file():
-        return [f"{HOOKS_FILE}: file is missing (project it with `python {CLI} init`)"]
+        return [f"{HOOKS_FILE}: file is missing (project it with `python {cli_rel} init`)"]
     try:
         doc = dialect.load(path.read_bytes())
     except dialect.HooksFileError as exc:
@@ -568,7 +670,9 @@ def check_hooks(root: Path) -> list[str]:
     for name, value in doc.items():
         entries, shape_errors = dialect.walk({name: value})
         for entry in entries:
-            entry_errors, calls = _check_entry(entry, root)
+            entry_errors, calls = _check_entry(
+                entry, root, cli_rel=cli_rel, harness_command=harness_command
+            )
             errors += entry_errors
             wired[entry.event] += calls
         errors += shape_errors
@@ -585,14 +689,15 @@ def check_hooks(root: Path) -> list[str]:
 
 
 def check_packs(root: Path) -> list[str]:
-    """Each installed harness/packs/<name>/pack.toml loads with the config schema."""
-    packs_dir = root / config.PACKS_RELATIVE
+    """Each installed `<packs_rel>/<name>/pack.toml` loads with the config schema."""
+    layout = config.detect_layout(root)
+    packs_dir = root / layout.packs_rel
     if not packs_dir.is_dir():
         return []
     errors: list[str] = []
     for manifest in sorted(packs_dir.glob(f"*/{config.PACK_FILE}")):
         try:
-            config.load_pack(root, manifest.parent.name)
+            config.load_pack(root, manifest.parent.name, layout=layout)
         except config.ConfigError as exc:
             errors.append(f"{rel(manifest, root)}: {exc}")
     return errors
@@ -629,15 +734,17 @@ def _find_skill_cycle(graph: dict[str, tuple[str, ...]]) -> list[str] | None:
 
 
 def check_catalog(root: Path) -> list[str]:
-    """Validate harness/catalog.toml referential integrity, core skills, and cycles."""
+    """Validate `<catalog_rel>` referential integrity, core skills, and cycles."""
+    layout = config.detect_layout(root)
+    catalog_rel = layout.catalog_rel.as_posix()
     has_plugin = (root / PLUGIN / "plugin.json").is_file()
-    manifest = root / config.CATALOG_RELATIVE
+    manifest = root / layout.catalog_rel
     if not manifest.is_file():
-        return ["harness/catalog.toml: file is missing"] if has_plugin else []
+        return [f"{catalog_rel}: file is missing"] if has_plugin else []
     try:
-        catalog = config.load_catalog(root)
+        catalog = config.load_catalog(root, layout=layout)
     except config.ConfigError as exc:
-        return [f"harness/catalog.toml: {exc}"]
+        return [f"{catalog_rel}: {exc}"]
 
     errors: list[str] = []
     actual_core = frozenset(
@@ -651,26 +758,26 @@ def check_catalog(root: Path) -> list[str]:
             parts.append(f"missing: {', '.join(missing_core)}")
         if extra_core:
             parts.append(f"unexpected: {', '.join(extra_core)}")
-        errors.append(f"harness/catalog.toml: core regime mismatch ({'; '.join(parts)})")
+        errors.append(f"{catalog_rel}: core regime mismatch ({'; '.join(parts)})")
 
     for level, prof in sorted(catalog.profiles.items()):
         for skill in prof.skills:
             if skill not in catalog.skills:
                 errors.append(
-                    f"harness/catalog.toml: [profiles.{level}] references unknown skill `{skill}`"
+                    f"{catalog_rel}: [profiles.{level}] references unknown skill `{skill}`"
                 )
 
     for slug, entry in sorted(catalog.skills.items()):
         for target in entry.requires_skills:
             if target not in catalog.skills:
                 errors.append(
-                    f"harness/catalog.toml: [skills.{slug}].requires_skills references unknown "
+                    f"{catalog_rel}: [skills.{slug}].requires_skills references unknown "
                     f"skill `{target}`"
                 )
         for target in entry.composes_with:
             if target not in catalog.skills:
                 errors.append(
-                    f"harness/catalog.toml: [skills.{slug}].composes_with references unknown "
+                    f"{catalog_rel}: [skills.{slug}].composes_with references unknown "
                     f"skill `{target}`"
                 )
 
@@ -678,24 +785,20 @@ def check_catalog(root: Path) -> list[str]:
         {slug: entry.requires_skills for slug, entry in catalog.skills.items()}
     )
     if cycle is not None:
-        errors.append(
-            f"harness/catalog.toml: requires_skills dependency cycle: {' -> '.join(cycle)}"
-        )
+        errors.append(f"{catalog_rel}: requires_skills dependency cycle: {' -> '.join(cycle)}")
 
     if has_plugin:
         plugin_skills_dir = root / PLUGIN / "skills"
         folder_names = {p.name for p in _folders(plugin_skills_dir)}
         for name in sorted(folder_names - set(catalog.skills)):
-            errors.append(
-                f"{PLUGIN}/skills/{name}: orphan skill folder missing from harness/catalog.toml"
-            )
+            errors.append(f"{PLUGIN}/skills/{name}: orphan skill folder missing from {catalog_rel}")
         for slug in sorted(catalog.skills):
             if not (plugin_skills_dir / slug / "SKILL.md").is_file():
                 errors.append(
-                    f"harness/catalog.toml: skill `{slug}` has no {PLUGIN}/skills/{slug}/SKILL.md"
+                    f"{catalog_rel}: skill `{slug}` has no {PLUGIN}/skills/{slug}/SKILL.md"
                 )
 
-    packs_dir = root / config.PACKS_RELATIVE
+    packs_dir = root / layout.packs_rel
     if packs_dir.is_dir():
         for pack_manifest in sorted(packs_dir.glob(f"*/{config.PACK_FILE}")):
             try:
@@ -1010,7 +1113,7 @@ def check_leaks(root: Path) -> list[str]:
 
 
 def _enabled_pack_names(root: Path) -> tuple[str, ...]:
-    target = root / "harness.toml"
+    target = config.resolve_config_path(root)
     try:
         data = tomllib.loads(target.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
@@ -1027,10 +1130,11 @@ def _enabled_pack_names(root: Path) -> tuple[str, ...]:
 
 
 def _kit_agents(root: Path) -> frozenset[str]:
+    layout = config.detect_layout(root)
     reserved_lower = {name.lower() for name in RESERVED_AGENT_NAMES}
     allowed = set(config.CORE_AGENT_NAMES)
     for pack_name in _enabled_pack_names(root):
-        manifest = root / config.PACKS_RELATIVE / pack_name / config.PACK_FILE
+        manifest = root / layout.packs_rel / pack_name / config.PACK_FILE
         try:
             data = tomllib.loads(manifest.read_text(encoding="utf-8-sig"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
@@ -1128,7 +1232,7 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
     for error in errors:
         print(f"  {error}")
     print("--- fix hint ---")
-    print(HINT)
+    print(_hint(config.detect_layout(root)))
     return 1
 
 

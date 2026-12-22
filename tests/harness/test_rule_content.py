@@ -35,9 +35,17 @@ AGENTS_CONTRACT = (
     "`python scripts/harness/verify.py --fast`",  # fast gate between tasks
     "`python scripts/harness/verify.py`",  # full gate at completion (closing backtick: no --fast)
 )
+CONSUMER_AGENTS_CONTRACT = (
+    "credenciais",  # zero hardcoded credentials
+    "evidência",  # evidence or zero
+    "cirúrgic",  # surgical changes
+    "2 falhas",  # anti-loop after 2 consecutive failures
+    "`python .harness/runtime/verify.py --fast`",  # fast gate between tasks in consumer
+    "`python .harness/runtime/verify.py`",  # full gate at completion in consumer
+)
 REQUIRED_TERMS: dict[str, tuple[str, ...]] = {
     "plugin/rules/CLAUDE.md": AGENTS_CONTRACT,
-    "harness/templates/CLAUDE.md": AGENTS_CONTRACT,
+    "harness/templates/CLAUDE.md": CONSUMER_AGENTS_CONTRACT,
     "plugin/rules/ai-security.md": (
         "LLM01",
         "LLM02",
@@ -440,11 +448,11 @@ APPLICATION_TERMS: dict[str, tuple[str, ...]] = {
 }
 VERIFICATION_TERMS: dict[str, tuple[str, ...]] = {
     "5.1": (
-        "python scripts/harness/doctor.py",
+        "python .harness/runtime/doctor.py",
         "init --dry-run",
         "mesmo pacote e os mesmos packs",
-        "python scripts/harness/validate_spec.py --all",
-        "python scripts/harness/verify.py",
+        "python .harness/runtime/validate_spec.py --all",
+        "python .harness/runtime/verify.py",
         "saída real",
     ),
     "5.2": ("código de saída `0`", "0 conflict", "Summary:"),
@@ -465,7 +473,7 @@ AGENTS_TEMPLATE_PATH = ROOT / "harness" / "templates" / "CLAUDE.md"
 AGENTS_TEMPLATE_MAX_LINES = 150
 FIX_BUG = PLUGIN / "skills" / "fix-bug" / "SKILL.md"
 CONTEXT_TEMPLATES = HARNESS_SETUP / "resources" / "context-templates.md"
-REGISTRY_LOADING = 'paths:\n  - ".claude/rules/anti-patterns.md"'
+REGISTRY_LOADING = 'paths:\n  - ".claude/rules/project/anti-patterns.md"'
 REGISTRY_DEFAULT = ".claude/rules/anti-patterns.md"
 REGISTRY_POINTER = "Registro de erros indicado no `CLAUDE.md`"
 REGISTRY_MAP_LABEL = "Registro de erros (sob demanda)"
@@ -1150,8 +1158,12 @@ def test_agents_template_bug_step_and_knowledge_map_name_the_registry() -> None:
     assert bug_step.startswith("**Bug")
     assert missing_terms(bug_step, REGISTRY_TERMS["6.7"]) == []
     assert len(registry_lines) == 1, registry_lines
-    assert missing_terms(registry_lines[0], REGISTRY_TERMS["6.8"]) == []
-    assert [line for line in map_lines if REGISTRY_DEFAULT in line] == registry_lines
+    project_registry = ".claude/rules/project/anti-patterns.md"
+    expected_6_8 = tuple(
+        t.replace(REGISTRY_DEFAULT, project_registry) for t in REGISTRY_TERMS["6.8"]
+    )
+    assert missing_terms(registry_lines[0], expected_6_8) == []
+    assert [line for line in map_lines if project_registry in line] == registry_lines
 
 
 def test_agents_template_stays_within_150_lines() -> None:
@@ -2489,6 +2501,99 @@ def test_plugin_agents_map_and_harness_setup_mention_ecosystem_skills() -> None:
         missing_terms(
             setup_text,
             ("ecosystem-audit-triage", "ecosystem-delivery-orchestrator", "--skills"),
+        )
+        == []
+    )
+
+
+def test_adr_0061_documents_dotdir_layout_and_governance() -> None:
+    """Requisito 10.1: ADR-0061 documents `.harness/` for consumers and human checkpoints."""
+    adr_path = ROOT / "docs" / "adr" / "0061-harness-dotdir-layout.md"
+    assert adr_path.is_file(), "missing docs/adr/0061-harness-dotdir-layout.md"
+    text = adr_path.read_text(encoding="utf-8")
+    required = (
+        ".harness/",
+        "scripts/harness/",
+        "ADR-0009",
+        "ADR-0014",
+        "cli.py",
+        "harness/baseline.json",
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "D5",
+        "D6",
+        "D7",
+        "D8",
+    )
+    assert missing_terms(text, required) == [], "ADR-0061 missing required governance terms"
+
+
+def test_consumer_templates_and_setup_reference_dotdir() -> None:
+    """Requisito 10.2: templates, harness-setup, agent-setup and python rule use `.harness/`."""
+    harness_toml = (ROOT / "harness" / "templates" / "harness.toml").read_text(encoding="utf-8")
+    assert ".harness/config.toml" in harness_toml
+    assert ".harness/core.toml" in harness_toml
+
+    setup_skill = (HARNESS_SETUP / "SKILL.md").read_text(encoding="utf-8")
+    assert (
+        missing_terms(
+            setup_skill,
+            (
+                ".harness/config.toml",
+                ".harness/core.toml",
+                "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py",
+                ".harness/runtime/doctor.py",
+                ".harness/runtime/check_structure.py",
+                ".harness/runtime/verify.py",
+                "<ai-harness>/scripts/harness/cli.py",
+            ),
+        )
+        == []
+    )
+
+    adoption = ADOPTION_PATH.read_text(encoding="utf-8")
+    assert (
+        missing_terms(
+            adoption,
+            (
+                ".harness/config.toml",
+                ".harness/runtime/doctor.py",
+                ".harness/runtime/validate_spec.py --all",
+                ".harness/runtime/verify.py",
+            ),
+        )
+        == []
+    )
+
+    python_rule = (ROOT / "harness" / "packs" / "python" / "rules" / "python.md").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        missing_terms(
+            python_rule,
+            (
+                ".harness/packs/python/scripts/audit_deps.py",
+                ".harness/packs/python/scripts/check_test_determinism.py",
+                ".harness/packs/python/scripts/verificar_comentarios.py",
+                ".harness/runtime/verify.py --fast",
+                ".harness/runtime/verify.py",
+                ".harness/config.toml",
+            ),
+        )
+        == []
+    )
+
+    agent_setup = (ROOT / "docs" / "agent-setup.md").read_text(encoding="utf-8")
+    assert (
+        missing_terms(
+            agent_setup,
+            (
+                ".harness/runtime/cli.py",
+                ".harness/runtime/check_tamper.py",
+                ".harness/config.toml",
+            ),
         )
         == []
     )

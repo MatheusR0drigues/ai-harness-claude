@@ -1,5 +1,6 @@
 """Tests for the entry point (scripts/harness/cli.py): version gate, fail-closed hooks, dispatch."""
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -214,3 +215,40 @@ def test_cli_rejects_an_unknown_command() -> None:
 def test_hooks_json_commands_run_from_the_agents_directory() -> None:
     document = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
     assert "hooks" in document
+
+
+def test_dotdir_cli_derives_runtime_rel_protected_modules_and_crash_hint(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "consumer" / ".harness" / "runtime" / "cli.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(CLI.read_bytes())
+
+    spec = importlib.util.spec_from_file_location("dotdir_cli_test", target)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert mod.RUNTIME_REL == ".harness/runtime"
+    assert len(mod.PROTECTED_MODULES) == 14
+    assert all(path.startswith(".harness/runtime/") for path in mod.PROTECTED_MODULES)
+    assert ".harness/runtime/cli.py" in mod.PROTECTED_MODULES
+    assert ".harness/runtime/guards.py" in mod.PROTECTED_MODULES
+
+    assert mod._crash_response(["pre", "--agent", "claude"], RuntimeError("boom")) == 2
+    reason = capsys.readouterr().err
+    assert ".harness/runtime/verify.py" in reason
+    assert "scripts/harness/verify.py" not in reason
+
+    version_check = mod.check_version((3, 10), ["hook", "pre", "--agent", "claude"])
+    assert version_check is not None
+    assert version_check[0] == 2
+    assert "3.11" in version_check[1]
+
+
+def test_source_cli_preserves_scripts_harness_prefix() -> None:
+    assert getattr(cli, "RUNTIME_REL", None) == "scripts/harness"
+    assert len(cli.PROTECTED_MODULES) == 14
+    assert all(path.startswith("scripts/harness/") for path in cli.PROTECTED_MODULES)
+    assert "scripts/harness/cli.py" in cli.PROTECTED_MODULES
+    assert "scripts/harness/guards.py" in cli.PROTECTED_MODULES

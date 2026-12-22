@@ -5,11 +5,11 @@ Este arquivo é um mapa enxuto (mantenha em até 150 linhas; limite rígido de 2
 
 ## Projeto
 
-Ainda não preenchido. Antes de iniciar trabalho de feature, registre propósito, usuários e escopo em `.claude/rules/product.md` (ou acione a skill `harness-setup` a partir do repositório fonte `ai-harness`).
+Ainda não preenchido. Antes de iniciar trabalho de feature, registre propósito, usuários e escopo em `.claude/rules/project/product.md` (ou acione a skill `harness-setup` a partir do repositório fonte `ai-harness`).
 
 ## Stack
 
-Ainda não definida. Execute `harness-setup` para configurar `harness.toml` e ativar os packs aplicáveis entre os 15 disponíveis (`python`, `node`, `web-ui`, `web-bff`, `research-guard`, `data-engineering`, `data-contracts`, `api-contracts`, `bi-pbip`, `terraform`, `azure-cloud`, `ai-engineering`, `github`, `release-craft`, `chatbot-agents`). O runtime de hooks e gates usa apenas biblioteca padrão Python (`>= 3.11`).
+Ainda não definida. Execute `harness-setup` para configurar `.harness/config.toml` e ativar os packs aplicáveis entre os 15 disponíveis (`python`, `node`, `web-ui`, `web-bff`, `research-guard`, `data-engineering`, `data-contracts`, `api-contracts`, `bi-pbip`, `terraform`, `azure-cloud`, `ai-engineering`, `github`, `release-craft`, `chatbot-agents`). O runtime de hooks e gates usa apenas biblioteca padrão Python (`>= 3.11`).
 
 ## Comandos
 
@@ -17,15 +17,15 @@ Em sistemas Unix onde `python` apontar para Python 2 ou não existir, utilize `p
 
 | Objetivo | Comando |
 | :--- | :--- |
-| Gate completo (antes de concluir entrega) | `python scripts/harness/verify.py` |
-| Gate parcial entre tarefas (`--fast`) | `python scripts/harness/verify.py --fast` |
-| Diagnóstico do ambiente | `python scripts/harness/doctor.py` |
-| Varredura de segredos | `python scripts/harness/check_secrets.py` |
-| Varredura de conteúdo não confiável | `python scripts/harness/check_untrusted.py` |
-| Auditoria de baseline de controles | `python scripts/harness/check_controls.py` |
-| Varredura estática de riscos de código | `python scripts/harness/check_code_risks.py` |
-| Validação de especificações | `python scripts/harness/validate_spec.py --all` |
-| Verificação estrutural do harness | `python scripts/harness/check_structure.py` |
+| Gate completo (antes de concluir entrega) | `python .harness/runtime/verify.py` |
+| Gate parcial entre tarefas (`--fast`) | `python .harness/runtime/verify.py --fast` |
+| Diagnóstico do ambiente | `python .harness/runtime/doctor.py` |
+| Varredura de segredos | `python .harness/runtime/check_secrets.py` |
+| Varredura de conteúdo não confiável | `python .harness/runtime/check_untrusted.py` |
+| Auditoria de baseline de controles | `python .harness/runtime/check_controls.py` |
+| Varredura estática de riscos de código | `python .harness/runtime/check_code_risks.py` |
+| Validação de especificações | `python .harness/runtime/validate_spec.py --all` |
+| Verificação estrutural do harness | `python .harness/runtime/check_structure.py` |
 
 ## Topologia do Repositório
 
@@ -34,8 +34,8 @@ Em sistemas Unix onde `python` apontar para Python 2 ou não existir, utilize `p
 - `.claude/skills/`: 6 skills de workflow do Core Bundle (`spec-fast-track`, `spec-driven`, `review`, `fix-bug`, `write-tests`, `git-worktree-flow`) e skills dos packs.
 - `.claude/settings.json`: configuração de lifecycle hooks do Claude Code (`CWD = raiz`, comando do kit ancorado em `${CLAUDE_PROJECT_DIR}`).
 - `specs/<feature>/`: especificações `spec-driven` (`requirements.md`, `design.md`, `tasks.md`, `progress.md`).
-- `scripts/harness/`: runtime `stdlib-only` de hooks, guardas e sensores determinísticos.
-- `harness/core.toml` e `harness.toml`: baseline de controles e configuração local do projeto.
+- `.harness/runtime/`: runtime `stdlib-only` de hooks, guardas e sensores determinísticos.
+- `.harness/core.toml` e `.harness/config.toml`: baseline de controles e configuração local do projeto.
 - `docs/context/<arquivo>.md`: contexto topológico sob demanda em repositórios de domínio rico (Perfil 3: catálogos, pipelines, integrações).
 - `contracts/<dominio>.*` ou `schemas/<dominio>.*`: contratos consumidos em produção (nunca dentro de `.claude/`).
 - `docs/adr/`: registros de decisões arquiteturais.
@@ -57,21 +57,21 @@ Em sistemas Unix onde `python` apontar para Python 2 ou não existir, utilize `p
 
 ## Fluxo de Trabalho
 
-1. **Tier 0 (Micro — 1–2 arquivos triviais):** edição direta + `python scripts/harness/verify.py --fast` + inspeção do diff.
-2. **Tier 1 (Fast-Track — até 3–5 arquivos sem contrato/segurança):** plano curto inline (`spec-fast-track`, sem criar pasta de spec), delegação em `haiku` (escala para `inherit` após 1 falha de gate), `python scripts/harness/verify.py --fast` e `git diff --stat`.
-3. **Tier 2 (`spec-driven` completo):** feature, contrato, arquitetura, segurança ou `>5` arquivos seguem `specs/<feature>/` (`Specify -> Design -> Tasks -> Implement`), `python scripts/harness/verify.py`, `git diff --stat` e auditoria (`review` / `code-reviewer`, mais `security-auditor` se sensível).
+1. **Tier 0 (Micro — 1–2 arquivos triviais):** edição direta + `python .harness/runtime/verify.py --fast` + inspeção do diff.
+2. **Tier 1 (Fast-Track — até 3–5 arquivos sem contrato/segurança):** plano curto inline (`spec-fast-track`, sem criar pasta de spec), delegação em `haiku` (escala para `inherit` após 1 falha de gate), `python .harness/runtime/verify.py --fast` e `git diff --stat`.
+3. **Tier 2 (`spec-driven` completo):** feature, contrato, arquitetura, segurança ou `>5` arquivos seguem `specs/<feature>/` (`Specify -> Design -> Tasks -> Implement`), `python .harness/runtime/verify.py`, `git diff --stat` e auditoria (`review` / `code-reviewer`, mais `security-auditor` se sensível).
 4. **Bug:** skill `fix-bug`; o teste de regressão automatizado é escrito antes da correção e precisa reproduzir a falha; o bug não trivial vira entrada no Registro de erros.
 
 ## Critério de Pronto
 
 - Requisitos e critérios de aceite aplicáveis cobertos por testes determinísticos (sem rede real, relógio real ou `sleep` longo).
-- `python scripts/harness/verify.py` retornando código `0` após a edição final.
+- `python .harness/runtime/verify.py` retornando código `0` após a edição final.
 - `git diff --stat` auditado sem arquivos fora do escopo ou segredos residuais.
 
 ## Mapa de Conhecimento
 
-- **Camada Quente (`always_on`):** `CLAUDE.md`, `.claude/rules/security.md`, `.claude/rules/ai-security.md`, `.claude/rules/product.md`, `.claude/rules/tech.md`, `.claude/rules/structure.md`.
-- **Camada Morna (`model_decision` / `glob`):** `.claude/rules/behavior.md`, `.claude/rules/testing.md`, regras de packs em `.claude/rules/` e skills em `.claude/skills/`.
+- **Camada Quente (`always_on`):** `CLAUDE.md`, `.claude/rules/core/security.md`, `.claude/rules/core/ai-security.md`, `.claude/rules/project/product.md`, `.claude/rules/project/tech.md`, `.claude/rules/project/structure.md`.
+- **Camada Morna (`model_decision` / `glob`):** `.claude/rules/core/behavior.md`, `.claude/rules/core/testing.md`, regras de packs em `.claude/rules/` e skills em `.claude/skills/`.
 - **Camada Fria (sob demanda):** subagentes em `.claude/agents/`, `docs/context/<arquivo>.md` (quando Perfil 3) e decisões arquiteturais em `docs/adr/`.
-- **Registro de erros (sob demanda):** `.claude/rules/anti-patterns.md`; projeto com registro próprio troca este caminho.
-- **Baseline de controles:** `harness/core.toml` e `harness.toml`.
+- **Registro de erros (sob demanda):** `.claude/rules/project/anti-patterns.md`; projeto com registro próprio troca este caminho.
+- **Baseline de controles:** `.harness/core.toml` e `.harness/config.toml`.

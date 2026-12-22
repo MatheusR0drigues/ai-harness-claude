@@ -18,13 +18,15 @@ import pytest
 SOURCE = init.SOURCE_ROOT
 HOOKS_REL = ".claude/settings.json"
 SETTINGS_TEMPLATE = SOURCE / "harness" / "templates" / "settings.claude.json"
-RESEARCH_GUARD = "python harness/packs/research-guard/scripts/research_guard.py"
+RESEARCH_GUARD = (
+    'python "${CLAUDE_PROJECT_DIR}/.harness/packs/research-guard/scripts/research_guard.py"'
+)
 KIT_COMMANDS = frozenset(
     {
-        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook pre --agent claude',
-        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook post --agent claude',
-        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook session-start --agent claude',
-        'python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook stop --agent claude',
+        'python "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py" hook pre --agent claude',
+        'python "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py" hook post --agent claude',
+        'python "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py" hook session-start --agent claude',
+        'python "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py" hook stop --agent claude',
         RESEARCH_GUARD,
     }
 )
@@ -69,7 +71,8 @@ def snapshot(root: Path) -> dict[str, bytes]:
 
 
 def template_settings() -> Doc:
-    return cast(Doc, json.loads(SETTINGS_TEMPLATE.read_text(encoding="utf-8")))
+    raw = cast(Doc, json.loads(SETTINGS_TEMPLATE.read_text(encoding="utf-8")))
+    return cast(Doc, init.dialect.rewrite_doc_for_layout(raw, init.TARGET_LAYOUT))
 
 
 def read_settings(target: Path) -> Doc:
@@ -217,43 +220,52 @@ def test_init_force_twice_is_idempotent_with_third_party_entries(
     write_settings(target, with_project_entries({}))
     assert run_init(target, "--force") == 0
     first_settings = (target / HOOKS_REL).read_bytes()
-    first_baseline = (target / "harness" / "baseline.json").read_bytes()
+    first_baseline = (target / ".harness" / "baseline.json").read_bytes()
     capsys.readouterr()
 
     assert run_init(target, "--force") == 0
 
     out = capsys.readouterr().out
     assert f"unchanged: {HOOKS_REL}" in out
-    assert "unchanged: harness/baseline.json" in out
+    assert "unchanged: .harness/baseline.json" in out
     assert (target / HOOKS_REL).read_bytes() == first_settings
-    assert (target / "harness" / "baseline.json").read_bytes() == first_baseline
+    assert (target / ".harness" / "baseline.json").read_bytes() == first_baseline
     assert_project_entries_kept(read_settings(target))
 
 
-PROJECT_DIR_CLI = '"${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py"'
+PROJECT_DIR_CLI = '"${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py"'
 KIT_EVENTS = ("pre", "post", "session-start", "stop")
 NEW_COMMANDS = sorted(
     f"python {PROJECT_DIR_CLI} hook {event} --agent claude" for event in KIT_EVENTS
 )
 LEGACY_COMMANDS = sorted(
-    f"python scripts/harness/cli.py hook {event} --agent claude" for event in KIT_EVENTS
+    {
+        *(f"python scripts/harness/cli.py hook {event} --agent claude" for event in KIT_EVENTS),
+        *(
+            f'python "${{CLAUDE_PROJECT_DIR}}/scripts/harness/cli.py" hook {event} --agent claude'
+            for event in KIT_EVENTS
+        ),
+    }
 )
 
 
 def legacy_settings() -> Doc:
     """The template with the relative commands the kit wrote before the project-dir form."""
-    doc = template_settings()
+    doc = cast(Doc, json.loads(SETTINGS_TEMPLATE.read_text(encoding="utf-8")))
     for groups in doc["hooks"].values():
         for group in groups:
             for handler in group["hooks"]:
                 handler["command"] = handler["command"].replace(
-                    PROJECT_DIR_CLI, "scripts/harness/cli.py"
+                    '"${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py"',
+                    "scripts/harness/cli.py",
                 )
     return doc
 
 
 def cli_commands(doc: Doc) -> list[str]:
-    return sorted(c for c in commands(doc) if "scripts/harness/cli.py" in c)
+    return sorted(
+        c for c in commands(doc) if ".harness/runtime/cli.py" in c or "scripts/harness/cli.py" in c
+    )
 
 
 def test_template_has_only_project_dir_kit_commands() -> None:
@@ -346,7 +358,7 @@ def test_init_reports_conflict_when_kit_entry_differs(
     doc = with_project_entries(template_settings())
     change(doc)
     write_settings(target, doc)
-    (target / "harness" / "core.toml").unlink()
+    (target / ".harness" / "core.toml").unlink()
     before = snapshot(target)
     capsys.readouterr()
 
@@ -477,18 +489,20 @@ def test_report_summary_counts_merge(tmp_path: Path) -> None:
     report = init.render_report(tmp_path, actions, init.Options(target=tmp_path))
 
     assert summary_line(report) == (
-        "Summary: 1 create, 0 overwrite, 0 unchanged, 0 kept, 0 conflict, 1 merge, 0 skipped"
+        "Summary: 1 create, 0 overwrite, 0 unchanged, 0 kept, 0 conflict, 1 merge, "
+        "0 migrate, 0 remove, 0 skipped"
     )
 
 
 def test_report_summary_counts_skipped(tmp_path: Path) -> None:
     actions = [
-        init.Action(".claude/rules/product.md", "skipped", b""),
+        init.Action(".claude/rules/project/product.md", "skipped", b""),
         init.Action("CLAUDE.md", "unchanged", b""),
     ]
 
     report = init.render_report(tmp_path, actions, init.Options(target=tmp_path))
 
     assert summary_line(report) == (
-        "Summary: 0 create, 0 overwrite, 1 unchanged, 0 kept, 0 conflict, 0 merge, 1 skipped"
+        "Summary: 0 create, 0 overwrite, 1 unchanged, 0 kept, 0 conflict, 0 merge, "
+        "0 migrate, 0 remove, 1 skipped"
     )

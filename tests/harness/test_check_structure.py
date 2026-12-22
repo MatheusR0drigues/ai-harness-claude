@@ -259,3 +259,66 @@ def test_imported_file_over_200_lines_fails(tmp_path: Path, long_file: str) -> N
 
     assert len(errors) == 1
     assert errors[0].startswith(f"{long_file}: {lines} lines; the limit is {cs.AGENTS_MAX_LINES}.")
+
+
+def test_recursive_claude_rules_and_dotdir_hooks(tmp_path: Path) -> None:
+    write(tmp_path, ".claude/rules/core/security.md", "# Core\n")
+    write(tmp_path, ".claude/rules/packs/py.md", '---\npaths:\n  - "**/*.py"\n---\n\n# Py\n')
+    write(tmp_path, ".claude/rules/project/product.md", "# Product\n")
+    assert cs.check_rules(tmp_path) == []
+
+    write(tmp_path, ".claude/rules/packs/bad.md", "---\npaths: []\n---\n")
+    assert any("paths must be a non-empty list" in e for e in cs.check_rules(tmp_path))
+
+    dot_cli = ".harness/runtime/cli.py"
+    dot_rg = ".harness/packs/research-guard/scripts/research_guard.py"
+    (tmp_path / ".harness" / "core.toml").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".harness" / "core.toml").write_text("[controls]\n", encoding="utf-8")
+    (tmp_path / dot_cli).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / dot_cli).write_text("# stub\n", encoding="utf-8")
+    (tmp_path / dot_rg).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / dot_rg).write_text("# stub\n", encoding="utf-8")
+    dot_prefix = 'python "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py"'
+    rg_cmd = (
+        'python "${CLAUDE_PROJECT_DIR}/.harness/packs/research-guard/scripts/research_guard.py"'
+    )
+    dot_doc = {
+        "hooks": {
+            "PreToolUse": [
+                {
+                    "matcher": "",
+                    "hooks": [
+                        {"type": "command", "command": f"{dot_prefix} hook pre --agent claude"},
+                        {"type": "command", "command": rg_cmd},
+                    ],
+                }
+            ],
+            "PostToolUse": [
+                {
+                    "matcher": "",
+                    "hooks": [
+                        {"type": "command", "command": f"{dot_prefix} hook post --agent claude"}
+                    ],
+                }
+            ],
+            "SessionStart": [
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": f"{dot_prefix} hook session-start --agent claude",
+                        }
+                    ]
+                }
+            ],
+            "Stop": [
+                {
+                    "hooks": [
+                        {"type": "command", "command": f"{dot_prefix} hook stop --agent claude"}
+                    ]
+                }
+            ],
+        }
+    }
+    write(tmp_path, ".claude/settings.json", json.dumps(dot_doc, indent=2))
+    assert cs.check_hooks(tmp_path) == []

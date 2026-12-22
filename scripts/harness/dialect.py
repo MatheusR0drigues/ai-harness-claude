@@ -23,8 +23,9 @@ DIALECT = "claude"
 HOOKS_REL = ".claude/settings.json"
 AGENT = "claude"
 CLI = "scripts/harness/cli.py"
+DOTDIR_CLI = ".harness/runtime/cli.py"
 PROJECT_DIR = "${CLAUDE_PROJECT_DIR}"
-KIT_CLI_COMMAND = 'python "' + PROJECT_DIR + "/" + CLI + '" hook <event> --agent ' + AGENT
+KIT_CLI_COMMAND = 'python "' + PROJECT_DIR + "/" + DOTDIR_CLI + '" hook <event> --agent ' + AGENT
 RENDERED_EVENTS: dict[str, str] = {  # Claude Code hook event -> harness CLI event
     "PreToolUse": "pre",
     "PostToolUse": "post",
@@ -80,22 +81,45 @@ QUOTES_RULE_APPLIES_TO_THIRD_PARTY = False  # Claude Code runs hooks without cmd
 # check_tamper imports this module on every hook. tests/harness/test_claude_dialect.py checks
 # the table against the pack manifests.
 PACK_HOOK_COMMANDS: dict[str, tuple[str, ...]] = {
-    "research-guard": ("python harness/packs/research-guard/scripts/research_guard.py",),
-    "terraform": ("python harness/packs/terraform/scripts/terraform_guard.py",),
+    "research-guard": (
+        'python "' + PROJECT_DIR + '/.harness/packs/research-guard/scripts/research_guard.py"',
+    ),
+    "terraform": (
+        'python "' + PROJECT_DIR + '/.harness/packs/terraform/scripts/terraform_guard.py"',
+    ),
 }
 KIT_COMMANDS: frozenset[str] = frozenset(
     {KIT_CLI_COMMAND.replace("<event>", cli_event) for cli_event in RENDERED_EVENTS.values()}
     | {command for pack in config.SUPPORTED_PACKS for command in PACK_HOOK_COMMANDS.get(pack, ())}
 )
-# Relative commands the kit wrote before specs/claude-hook-project-dir (ADR-0033). A literal
-# table used only to recognise and remove old entries on `init --force`, never to generate them.
+# Old commands written before `.harness/` consolidation (both relative and ADR-0033
+# `${CLAUDE_PROJECT_DIR}` forms). Recognized so `init --force` migrates them and
+# `check_tamper` keeps digesting source hooks.
 LEGACY_KIT_COMMANDS: frozenset[str] = frozenset(
     {
-        "python scripts/harness/cli.py hook pre --agent claude",
-        "python scripts/harness/cli.py hook post --agent claude",
-        "python scripts/harness/cli.py hook session-start --agent claude",
-        "python scripts/harness/cli.py hook stop --agent claude",
+        *(
+            f"python {CLI} hook {cli_event} --agent {AGENT}"
+            for cli_event in RENDERED_EVENTS.values()
+        ),
+        *(
+            f'python "{PROJECT_DIR}/{CLI}" hook {cli_event} --agent {AGENT}'
+            for cli_event in RENDERED_EVENTS.values()
+        ),
+        "python harness/packs/research-guard/scripts/research_guard.py",
+        "python harness/packs/terraform/scripts/terraform_guard.py",
     }
+)
+_SOURCE_RUNTIME_CLI_RE = re.compile(
+    r'^(python3?\s+)(?:"\$\{CLAUDE_PROJECT_DIR\}/scripts/harness/cli\.py"|scripts/harness/cli\.py)(\s+.*)$'
+)
+_DOTDIR_RUNTIME_CLI_RE = re.compile(
+    r'^(python3?\s+)(?:"\$\{CLAUDE_PROJECT_DIR\}/\.harness/runtime/cli\.py"|\.harness/runtime/cli\.py)(\s+.*)$'
+)
+_SOURCE_PACK_CMD_RE = re.compile(
+    r'^(python3?\s+)(?:"\$\{CLAUDE_PROJECT_DIR\}/(?:\.harness/packs|harness/packs)/([^"\s]+)"|(?:\.harness/packs|harness/packs)/([^\s]+))(.*)$'
+)
+_DOTDIR_PACK_CMD_RE = re.compile(
+    r'^(python3?\s+)(?:"\$\{CLAUDE_PROJECT_DIR\}/\.harness/packs/([^"\s]+)"|\.harness/packs/([^\s]+))(.*)$'
 )
 
 
@@ -264,7 +288,60 @@ def insert_kit(stripped: dict[str, object], rendered: dict[str, object]) -> dict
     return merged
 
 
-def add_pack_hooks(doc: dict[str, object], packs: Sequence[config.Pack]) -> None:
+def rewrite_command_for_layout(command: str, layout: config.Layout = config.SOURCE_LAYOUT) -> str:
+    """Rewrite kit runtime and pack paths in `command` to match `layout`."""
+    runtime_cli = f"{layout.runtime_rel.as_posix()}/cli.py"
+    packs_prefix = layout.packs_rel.as_posix()
+    if layout.name == "dotdir":
+        match = _SOURCE_RUNTIME_CLI_RE.match(command)
+        if match is not None:
+            return f'{match.group(1)}"{PROJECT_DIR}/{runtime_cli}"{match.group(2)}'
+        pack_match = _SOURCE_PACK_CMD_RE.match(command)
+        if pack_match is not None:
+            pack_sub = pack_match.group(2) or pack_match.group(3)
+            prefix, suffix = pack_match.group(1), pack_match.group(4)
+            return f'{prefix}"{PROJECT_DIR}/{packs_prefix}/{pack_sub}"{suffix}'
+        return command
+    match = _DOTDIR_RUNTIME_CLI_RE.match(command)
+    if match is not None:
+        return f'{match.group(1)}"{PROJECT_DIR}/{runtime_cli}"{match.group(2)}'
+    pack_match = _DOTDIR_PACK_CMD_RE.match(command)
+    if pack_match is not None:
+        pack_sub = pack_match.group(2) or pack_match.group(3)
+        return f"{pack_match.group(1)}{packs_prefix}/{pack_sub}{pack_match.group(4)}"
+    return command
+
+
+def _rewrite_value_for_layout(value: object, layout: config.Layout) -> object:
+    if isinstance(value, dict):
+        raw_map = cast(dict[str, object], value)
+        if _is_kit_handler(raw_map):
+            cmd = raw_map.get("command")
+            if isinstance(cmd, str):
+                return {**raw_map, "command": rewrite_command_for_layout(cmd, layout)}
+        return {key: _rewrite_value_for_layout(item, layout) for key, item in raw_map.items()}
+    if isinstance(value, list):
+        return [_rewrite_value_for_layout(item, layout) for item in cast(list[object], value)]
+    return value
+
+
+def rewrite_doc_for_layout(
+    doc: dict[str, object], layout: config.Layout = config.SOURCE_LAYOUT
+) -> dict[str, object]:
+    """Return a copy of `doc` with kit-owned handler commands rewritten for `layout`."""
+    rewritten = dict(doc)
+    hooks = doc.get("hooks")
+    if isinstance(hooks, dict):
+        rewritten["hooks"] = _rewrite_value_for_layout(cast(object, hooks), layout)
+    return rewritten
+
+
+def add_pack_hooks(
+    doc: dict[str, object],
+    packs: Sequence[config.Pack],
+    *,
+    layout: config.Layout | None = None,
+) -> None:
     """Register the pack hooks in the template `doc` (in place) under `hooks.<Event>`."""
     raw_hooks = doc.setdefault("hooks", {})
     if not isinstance(raw_hooks, dict):
@@ -276,9 +353,12 @@ def add_pack_hooks(doc: dict[str, object], packs: Sequence[config.Pack]) -> None
             if not isinstance(raw_groups, list):
                 raise HooksFileError(f"event `{hook.event}` must be a list of matcher groups")
             groups = cast(list[object], raw_groups)
+            command = (
+                hook.command if layout is None else rewrite_command_for_layout(hook.command, layout)
+            )
             handler: dict[str, object] = {
                 "type": "command",
-                "command": hook.command,
+                "command": command,
                 "timeout": hook.timeout,
             }
             target: dict[str, object] | None = None

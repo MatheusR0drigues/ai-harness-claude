@@ -4,6 +4,19 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.18.0] - 2026-12-22
+
+### Adicionado
+
+- **Layout consolidado `.harness/` para repositórios consumidores ([ADR-0061](docs/adr/0061-harness-dotdir-layout.md)):** adiciona o descritor `Layout` (`SOURCE_LAYOUT` / `DOTDIR_LAYOUT`, `detect_layout`, `resolve_config_path`) em `scripts/harness/config.py`, projetando toda a infraestrutura do kit no consumidor sob `<alvo>/.harness/` (`config.toml`, `core.toml`, `baseline.json`, `catalog.toml`, `runtime/` sem `init.py`/`catalog.py` e `packs/<pack>/` sem `rules/` duplicado) enquanto preserva intacta a árvore da fonte canônica (`scripts/harness/`, `harness/`, `harness.toml`, `plugin/`).
+- **Migração segura de consumidores legados por allowlist:** `scripts/harness/init.py` detecta instalações legadas (`harness.toml`, `scripts/harness/`, `harness/`, `.claude/rules/*.md` planos e comandos antigos em hooks), migra `harness.toml` para `.harness/config.toml` byte a byte preservando comentários (sem sobrescrever `.harness/config.toml` existente mesmo com `--force`), remove apenas arquivos `kit-owned` da allowlist explícita após escritas atômicas e limpa diretórios vazios estritamente com `os.rmdir` (proibido `shutil.rmtree`).
+- **Organização recursiva no Claude Code e proteção estendida de guardas:** `tools/claude_dialect.py` e `tools/export_claude.py` organizam regras do consumidor em `.claude/rules/{core,packs,project}/` (preservando frontmatter `paths:` em `packs/`) com hooks de runtime e packs ancorados em `${CLAUDE_PROJECT_DIR}/.harness/...`; `scripts/harness/guards.py` e `scripts/harness/check_tamper.py` protegem todos os caminhos `kit-owned` sob `.harness/` e `.claude/rules/{core,packs}/` mantendo editáveis `.harness/config.toml` e `.claude/rules/project/`.
+
+### Alterado
+
+- **Compatibilidade dos packs, sensores e 3 dialetos:** adiciona `--exclude .harness` nos gates `ruff` (`py-format` e `py-lint`) em `harness/packs/python/pack.toml`; atualiza os scripts de packs (`audit_deps.py`, `check_test_determinism.py`, `verificar_comentarios.py`, `research_guard.py`, `check_spark_antipatterns.py`, `check_pbip_sanity.py` com suporte a `.harness/pbip-sanity-baseline.json`, `check_contract_hashes.py`), `validate_spec.py` (canonical + `plugin/scripts/`), `check_structure.py`, `doctor.py`, `tools/openbot_dialect.py` / `tools/export_openbot.py` (`.github/workflows/harness-verify.yml` apontando para `.harness/runtime/`) e `tools/install.py`; omite `docs/adr/0000-template.md` no Perfil `1` (`essential`).
+- **Bootstrap dinâmico e bump sincronizado para `0.18.0`:** atualiza `scripts/harness/cli.py` (aplicação humana per [ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)) com `RUNTIME_REL` e `PROTECTED_MODULES` dinâmicos compatíveis com Python `3.6+`; sincroniza `0.18.0` em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `scripts/harness/doctor.py` (`KIT_VERSION`) e `CHANGELOG.md`, com regeneração humana de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.17.0] - 2026-12-22
 
 ### Adicionado

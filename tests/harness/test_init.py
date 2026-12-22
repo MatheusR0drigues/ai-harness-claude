@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,14 +17,17 @@ import init
 import pytest
 
 SOURCE = init.SOURCE_ROOT
-KIT_SCRIPTS = sorted(p.name for p in (SOURCE / "scripts" / "harness").glob("*.py"))
+OMITTED_RUNTIME = frozenset({"init.py", "catalog.py"})
+KIT_SCRIPTS = sorted(
+    p.name for p in (SOURCE / "scripts" / "harness").glob("*.py") if p.name not in OMITTED_RUNTIME
+)
 PROJECT_OWNED = (
     "CLAUDE.md",
-    "harness.toml",
-    ".claude/rules/anti-patterns.md",
-    ".claude/rules/product.md",
-    ".claude/rules/structure.md",
-    ".claude/rules/tech.md",
+    ".harness/config.toml",
+    ".claude/rules/project/anti-patterns.md",
+    ".claude/rules/project/product.md",
+    ".claude/rules/project/structure.md",
+    ".claude/rules/project/tech.md",
     "docs/adr/0000-template.md",
 )
 
@@ -53,17 +57,20 @@ def test_init_projects_the_complete_local_kit(tmp_path: Path) -> None:
     assert run_init(target) == 0
 
     for name in KIT_SCRIPTS:
-        copied = target / "scripts" / "harness" / name
+        copied = target / ".harness" / "runtime" / name
         assert copied.read_bytes() == (SOURCE / "scripts" / "harness" / name).read_bytes()
-    assert (target / "harness" / "core.toml").read_bytes() == (
-        SOURCE / "harness" / "core.toml"
-    ).read_bytes()
-    assert (target / ".claude" / "settings.json").read_bytes() == (
-        SOURCE / "harness" / "templates" / "settings.claude.json"
-    ).read_bytes()
+    for omitted in sorted(OMITTED_RUNTIME):
+        assert not (target / ".harness" / "runtime" / omitted).exists()
+    core_text = (target / ".harness" / "core.toml").read_text(encoding="utf-8")
+    assert ".harness/runtime/" in core_text
+    assert "scripts/harness/" not in core_text
+    assert (target / ".claude" / "settings.json").read_bytes() == init.render_hooks(SOURCE, ())
     for relative in PROJECT_OWNED:
         assert (target / relative).is_file(), relative
-    assert not (target / "harness" / "packs").exists()
+    assert not (target / ".harness" / "packs").exists()
+    assert not (target / "scripts").exists()
+    assert not (target / "harness").exists()
+    assert not (target / "harness.toml").exists()
 
 
 def test_init_projects_exactly_the_kit_and_no_repository_history(tmp_path: Path) -> None:
@@ -72,15 +79,15 @@ def test_init_projects_exactly_the_kit_and_no_repository_history(tmp_path: Path)
 
     assert run_init(target) == 0
 
-    expected = {f"scripts/harness/{name}" for name in KIT_SCRIPTS}
+    expected = {f".harness/runtime/{name}" for name in KIT_SCRIPTS}
     expected |= {
-        "harness/core.toml",
-        "harness/baseline.json",
+        ".harness/core.toml",
+        ".harness/baseline.json",
+        ".harness/catalog.toml",
         ".claude/settings.json",
         *PROJECT_OWNED,
     }
-    expected.add("harness/catalog.toml")
-    expected |= {f".claude/rules/{name}" for name in CORE_RULE_FILES}
+    expected |= {f".claude/rules/core/{name}" for name in CORE_RULE_FILES}
     expected |= {f".claude/agents/{name}" for name in CORE_AGENT_FILES}
     expected |= {
         f".claude/skills/{skill}/{p.relative_to(SOURCE / 'plugin' / 'skills' / skill).as_posix()}"
@@ -89,7 +96,7 @@ def test_init_projects_exactly_the_kit_and_no_repository_history(tmp_path: Path)
         if p.is_file() and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}
     }
     assert files_under(target) == expected
-    cfg = config.load(target / "harness.toml")
+    cfg = config.load(target / ".harness" / "config.toml")
     assert cfg.untrusted.exempt_paths == ()
     assert cfg.exempt_paths == ()
 
@@ -109,8 +116,9 @@ def test_init_never_generates_distribution_artifacts(tmp_path: Path) -> None:
     assert run_init(target, "--packs", "python,node,web-ui,research-guard") == 0
 
     written = files_under(target)
+    assert ".harness/lock.toml" not in written
     assert ".github/workflows/propagate.yml" not in written
-    assert not any(path.startswith((".harness/", ".github/")) for path in written)
+    assert not any(path.startswith(".github/") for path in written)
     assert not any(part in path for path in written for part in (".agents", ".kiro", ".codex"))
 
 
@@ -119,7 +127,7 @@ def test_rendered_harness_toml_names_the_project_and_enables_the_packs(tmp_path:
 
     assert run_init(target, "--packs", "python,web-ui") == 0
 
-    cfg = config.load(target / "harness.toml")
+    cfg = config.load(target / ".harness" / "config.toml")
     assert cfg.project_name == "meu-servico"
     assert cfg.packs == ("python", "web-ui")
     assert any(gate.name == "py-lint" for gate in cfg.gates)
@@ -145,26 +153,54 @@ def test_only_the_requested_packs_are_installed(tmp_path: Path) -> None:
 
     assert run_init(target, "--packs", "python") == 0
 
-    assert (target / "harness" / "packs" / "python" / "pack.toml").is_file()
-    assert (target / ".claude" / "rules" / "python.md").is_file()
-    assert not (target / "harness" / "packs" / "node").exists()
-    assert not (target / "harness" / "packs" / "research-guard").exists()
-    assert not any(p.suffix == ".pyc" for p in (target / "harness").rglob("*"))
+    assert (target / ".harness" / "packs" / "python" / "pack.toml").is_file()
+    assert not (target / ".harness" / "packs" / "python" / "rules").exists()
+    assert (target / ".claude" / "rules" / "packs" / "python.md").is_file()
+    assert not (target / ".harness" / "packs" / "node").exists()
+    assert not (target / ".harness" / "packs" / "research-guard").exists()
+    assert not (target / "harness").exists()
+    assert not any(p.suffix == ".pyc" for p in (target / ".harness").rglob("*"))
 
 
 def test_pack_hooks_are_registered_without_double_quotes(tmp_path: Path) -> None:
     target = make_target(tmp_path)
     assert run_init(target, "--packs", "research-guard") == 0
     data = json.loads((target / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    entries = data["hooks"]["PreToolUse"][0]["hooks"]
-    commands = [h["command"] for h in entries]
+    entries = data["hooks"]["PreToolUse"]
+    commands = [h["command"] for item in entries for h in item["hooks"]]
     pack_cmd = next(c for c in commands if "research_guard.py" in c)
-    assert pack_cmd.startswith("python harness/packs/research-guard/")
-    assert '"' not in pack_cmd
-    assert (target / Path(pack_cmd.split()[1])).resolve().is_file()
+    expected = (
+        'python "${CLAUDE_PROJECT_DIR}/.harness/packs/research-guard/scripts/research_guard.py"'
+    )
+    assert pack_cmd == expected
+    rel_script = pack_cmd.split()[1].strip('"').removeprefix("${CLAUDE_PROJECT_DIR}/")
+    assert (target / rel_script).resolve().is_file()
     links = (target / "docs" / "links.txt").read_text(encoding="utf-8")
     assert all(line.startswith("#") for line in links.splitlines() if line.strip())
     assert "hooks" in data
+
+
+def test_terraform_pack_init_projects_rule_and_hook(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target, "--packs", "terraform") == 0
+
+    assert (target / ".harness" / "packs" / "terraform" / "pack.toml").is_file()
+    assert not (target / ".harness" / "packs" / "terraform" / "rules").exists()
+    assert (target / ".claude" / "rules" / "packs" / "terraform.md").is_file()
+    data = json.loads((target / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    pre_entries = data["hooks"]["PreToolUse"]
+    command = next(
+        h["command"]
+        for item in pre_entries
+        for h in item["hooks"]
+        if "terraform_guard.py" in h["command"]
+    )
+    expected = 'python "${CLAUDE_PROJECT_DIR}/.harness/packs/terraform/scripts/terraform_guard.py"'
+    assert command == expected
+    rel_script = command.split()[1].strip('"').removeprefix("${CLAUDE_PROJECT_DIR}/")
+    assert (target / rel_script).resolve().is_file()
+    assert check_structure.check_all(target) == []
 
 
 @pytest.mark.parametrize(
@@ -188,7 +224,7 @@ def test_projected_repository_passes_its_core_gates(tmp_path: Path) -> None:
     assert run_init(target, "--packs", "python,research-guard") == 0
 
     completed = subprocess.run(
-        [sys.executable, str(target / "scripts" / "harness" / "verify.py"), "--group", "core"],
+        [sys.executable, str(target / ".harness" / "runtime" / "verify.py"), "--group", "core"],
         cwd=target,
         capture_output=True,
         text=True,
@@ -211,8 +247,8 @@ def test_dry_run_reports_the_plan_and_writes_nothing(
 
     out = capsys.readouterr().out
     assert "dry-run" in out
-    assert "create: scripts/harness/cli.py" in out
-    assert "create: harness/packs/node/pack.toml" in out
+    assert "create: .harness/runtime/cli.py" in out
+    assert "create: .harness/packs/node/pack.toml" in out
     assert files_under(target) == set()
 
 
@@ -234,24 +270,24 @@ def test_changed_kit_file_is_a_conflict_and_nothing_is_written(
 ) -> None:
     target = make_target(tmp_path)
     assert run_init(target) == 0
-    guards = target / "scripts" / "harness" / "guards.py"
+    guards = target / ".harness" / "runtime" / "guards.py"
     guards.write_text("# local edit\n", encoding="utf-8")
-    (target / "harness" / "core.toml").unlink()
+    (target / ".harness" / "core.toml").unlink()
     capsys.readouterr()
 
     assert run_init(target) == 1
 
     out = capsys.readouterr().out
-    assert "conflict: scripts/harness/guards.py" in out
+    assert "conflict: .harness/runtime/guards.py" in out
     assert "nothing was written" in out
     assert guards.read_text(encoding="utf-8") == "# local edit\n"
-    assert not (target / "harness" / "core.toml").exists()
+    assert not (target / ".harness" / "core.toml").exists()
 
 
 def test_force_overwrites_kit_files_but_keeps_project_files(tmp_path: Path) -> None:
     target = make_target(tmp_path)
     assert run_init(target) == 0
-    guards = target / "scripts" / "harness" / "guards.py"
+    guards = target / ".harness" / "runtime" / "guards.py"
     guards.write_text("# local edit\n", encoding="utf-8")
     agents = target / "CLAUDE.md"
     agents.write_text("# Contrato do projeto\n", encoding="utf-8")
@@ -266,14 +302,17 @@ def test_kept_harness_toml_warns_about_packs_it_does_not_enable(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = make_target(tmp_path)
-    (target / "harness.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
+    (target / ".harness").mkdir()
+    (target / ".harness" / "config.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
 
     assert run_init(target, "--packs", "node") == 0
 
     out = capsys.readouterr().out
-    assert "kept: harness.toml" in out
+    assert "kept: .harness/config.toml" in out
     assert 'add "node" to [packs].enabled' in out
-    assert (target / "harness.toml").read_text(encoding="utf-8") == '[project]\nname = "x"\n'
+    assert (target / ".harness" / "config.toml").read_text(
+        encoding="utf-8"
+    ) == '[project]\nname = "x"\n'
 
 
 @pytest.mark.parametrize(
@@ -345,10 +384,10 @@ def snapshot(root: Path) -> dict[str, bytes]:
 
 # [init] skip_templates (Requisito 8, specs/kit-adoption-compat).
 RULE_FILES = {
-    "anti-patterns": ".claude/rules/anti-patterns.md",
-    "product": ".claude/rules/product.md",
-    "structure": ".claude/rules/structure.md",
-    "tech": ".claude/rules/tech.md",
+    "anti-patterns": ".claude/rules/project/anti-patterns.md",
+    "product": ".claude/rules/project/product.md",
+    "structure": ".claude/rules/project/structure.md",
+    "tech": ".claude/rules/project/tech.md",
 }
 
 
@@ -363,7 +402,8 @@ def test_init_skips_templates(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], args: tuple[str, ...], written: bool
 ) -> None:
     target = make_target(tmp_path)
-    (target / "harness.toml").write_text(
+    (target / ".harness").mkdir()
+    (target / ".harness" / "config.toml").write_text(
         '[init]\nskip_templates = ["product", "tech"]\n', encoding="utf-8"
     )
 
@@ -382,15 +422,21 @@ def test_init_skips_templates(
 
 @pytest.mark.parametrize(
     "seed",
-    [{"harness.toml": '[project]\nname = "x"\n'}, {"harness.toml": "[init]\n"}, {}],
-    ids=["init-table-absent", "skip-key-absent", "no-harness-toml"],
+    [
+        {".harness/config.toml": '[project]\nname = "x"\n'},
+        {".harness/config.toml": "[init]\n"},
+        {},
+    ],
+    ids=["init-table-absent", "skip-key-absent", "no-config-toml"],
 )
 def test_init_without_skip_templates_behaves_as_before(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], seed: dict[str, str]
 ) -> None:
     target = make_target(tmp_path)
     for relative, text in seed.items():
-        (target / relative).write_text(text, encoding="utf-8")
+        path = target / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
     assert run_init(target) == 0
 
@@ -400,14 +446,19 @@ def test_init_without_skip_templates_behaves_as_before(
     for name, relative in RULE_FILES.items():
         assert f"create: {relative}" in lines
         template = SOURCE / "harness" / "templates" / f"{name}.md"
-        assert (target / relative).read_bytes() == template.read_bytes()
+        # Calls the internal renderer specified for consumer projection; no public seam exists.
+        expected = init._render_project_template(  # pyright: ignore[reportPrivateUsage]
+            template.read_bytes()
+        )
+        assert (target / relative).read_bytes() == expected
 
 
 def test_init_fails_on_invalid_skip_templates(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = make_target(tmp_path)
-    (target / "harness.toml").write_text(
+    (target / ".harness").mkdir()
+    (target / ".harness" / "config.toml").write_text(
         '[init]\nskip_templates = ["product", "AGENTS"]\n', encoding="utf-8"
     )
     before = snapshot(target)
@@ -427,14 +478,15 @@ def test_init_fails_on_invalid_target_toml(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     target = make_target(tmp_path)
-    (target / "harness.toml").write_text("[init\nskip_templates = \n", encoding="utf-8")
+    (target / ".harness").mkdir()
+    (target / ".harness" / "config.toml").write_text("[init\nskip_templates = \n", encoding="utf-8")
     before = snapshot(target)
 
     assert run_init(target) == 1
 
     out = capsys.readouterr().out
     assert any(
-        line.startswith("HARNESS INIT FAILED: harness.toml is not valid TOML (")
+        line.startswith("HARNESS INIT FAILED: .harness/config.toml is not valid TOML (")
         for line in out.splitlines()
     )
     assert snapshot(target) == before
@@ -476,7 +528,7 @@ def test_init_standalone_has_no_global_dependency(
     assert files_under(target) == set()
 
     assert run_init(target) == 0
-    assert (target / ".claude" / "rules" / "security.md").is_file()
+    assert (target / ".claude" / "rules" / "core" / "security.md").is_file()
     assert (target / ".claude" / "agents" / "researcher.md").is_file()
     assert (target / ".claude" / "skills" / "spec-driven" / "SKILL.md").is_file()
     assert not (fake_home / ".gemini").exists()
@@ -491,15 +543,19 @@ def test_init_projects_exact_core_bundle(tmp_path: Path) -> None:
     rules_dir = target / ".claude" / "rules"
     agents_dir = target / ".claude" / "agents"
     skills_dir = target / ".claude" / "skills"
-    assert {p.name for p in rules_dir.iterdir() if p.is_file()} == (
-        CORE_RULE_FILES | PROJECT_RULE_FILES
+    assert {p.name for p in (rules_dir / "core").iterdir() if p.is_file()} == CORE_RULE_FILES
+    assert {p.name for p in (rules_dir / "project").iterdir() if p.is_file()} == (
+        PROJECT_RULE_FILES
     )
     assert not (rules_dir / "CLAUDE.md").exists()
+    assert not (rules_dir / "core" / "CLAUDE.md").exists()
     assert {p.name for p in agents_dir.iterdir() if p.is_file()} == CORE_AGENT_FILES
     assert {p.name for p in skills_dir.iterdir() if p.is_dir()} == CORE_SKILL_DIRS
 
     for rule in CORE_RULE_FILES:
-        assert (rules_dir / rule).read_bytes() == (SOURCE / "plugin" / "rules" / rule).read_bytes()
+        assert (rules_dir / "core" / rule).read_bytes() == (
+            SOURCE / "plugin" / "rules" / rule
+        ).read_bytes()
     for agent_file in CORE_AGENT_FILES:
         assert (agents_dir / agent_file).read_bytes() == (
             SOURCE / "plugin" / "agents" / agent_file
@@ -534,13 +590,13 @@ def test_init_preserves_adr0016_layers(tmp_path: Path) -> None:
     for rule in ("security.md", "ai-security.md", "behavior.md"):
         assert (
             check_structure.parse_front_matter(
-                (target / ".claude" / "rules" / rule).read_text(encoding="utf-8")
+                (target / ".claude" / "rules" / "core" / rule).read_text(encoding="utf-8")
             )
             is None
         )
 
     testing_meta = check_structure.parse_front_matter(
-        (target / ".claude" / "rules" / "testing.md").read_text(encoding="utf-8")
+        (target / ".claude" / "rules" / "core" / "testing.md").read_text(encoding="utf-8")
     )
     assert testing_meta is not None
     assert isinstance(testing_meta.get("paths"), list) and testing_meta["paths"]
@@ -568,7 +624,7 @@ def test_init_force_overwrites_kit_owned_and_keeps_project_owned(tmp_path: Path)
     assert run_init(target, "--packs", "bi-pbip") == 0
 
     kit_owned_paths = (
-        ".claude/rules/security.md",
+        ".claude/rules/core/security.md",
         ".claude/agents/researcher.md",
         ".claude/skills/spec-driven/SKILL.md",
         ".claude/skills/powerbi-pbip-tmdl/SKILL.md",
@@ -578,20 +634,24 @@ def test_init_force_overwrites_kit_owned_and_keeps_project_owned(tmp_path: Path)
 
     project_edits = {
         "CLAUDE.md": "# Contrato local\n",
-        "harness.toml": '[project]\nname = "custom"\n',
-        ".claude/rules/product.md": "---\ntrigger: always_on\n---\n# Produto local\n",
-        ".claude/rules/tech.md": "---\ntrigger: always_on\n---\n# Tech local\n",
-        ".claude/rules/structure.md": "---\ntrigger: always_on\n---\n# Estrutura local\n",
-        ".claude/rules/anti-patterns.md": "---\ntrigger: always_on\n---\n# Erros locais\n",
+        ".harness/config.toml": '[project]\nname = "custom"\n',
+        ".claude/rules/project/product.md": "# Produto local\n",
+        ".claude/rules/project/tech.md": "# Tech local\n",
+        ".claude/rules/project/structure.md": "# Estrutura local\n",
+        ".claude/rules/project/anti-patterns.md": (
+            "---\npaths:\n  - .claude/rules/project/anti-patterns.md\n---\n# Erros locais\n"
+        ),
     }
     for rel, content in project_edits.items():
-        (target / rel).write_text(content, encoding="utf-8")
+        path = target / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
 
     assert run_init(target, "--packs", "bi-pbip") == 1
     assert run_init(target, "--packs", "bi-pbip", "--force") == 0
 
     expected_sources = {
-        ".claude/rules/security.md": SOURCE / "plugin" / "rules" / "security.md",
+        ".claude/rules/core/security.md": SOURCE / "plugin" / "rules" / "security.md",
         ".claude/agents/researcher.md": SOURCE / "plugin" / "agents" / "researcher.md",
         ".claude/skills/spec-driven/SKILL.md": (
             SOURCE / "plugin" / "skills" / "spec-driven" / "SKILL.md"
@@ -697,7 +757,7 @@ def test_init_projects_six_core_skills_and_catalog_toml(tmp_path: Path) -> None:
         "git-worktree-flow",
     )
     assert run_init(target) == 0
-    assert (target / "harness" / "catalog.toml").read_bytes() == (
+    assert (target / ".harness" / "catalog.toml").read_bytes() == (
         SOURCE / "harness" / "catalog.toml"
     ).read_bytes()
     for optional_skill in ("verify-app", "harness-setup", "repo-map", "pr-impact-analysis"):
@@ -751,8 +811,8 @@ def test_init_profile_two_and_three_project_profile_skills_and_write_config(
     for skill in (*CORE_SKILL_DIRS, "repo-map", "pr-impact-analysis"):
         assert (target / ".claude" / "skills" / skill / "SKILL.md").is_file()
     assert not (target / ".claude" / "skills" / "create-specialist").exists()
-    assert config.load(target / "harness.toml").profile == 2
-    assert "profile = 2" in (target / "harness.toml").read_text(encoding="utf-8")
+    assert config.load(target / ".harness" / "config.toml").profile == 2
+    assert "profile = 2" in (target / ".harness" / "config.toml").read_text(encoding="utf-8")
     assert check_tamper.verify(target) == []
     assert doctor.main([], root=target) == 0
 
@@ -761,8 +821,8 @@ def test_init_profile_two_and_three_project_profile_skills_and_write_config(
 
     for skill in (*CORE_SKILL_DIRS, "repo-map", "pr-impact-analysis", "create-specialist"):
         assert (target / ".claude" / "skills" / skill / "SKILL.md").is_file()
-    assert config.load(target / "harness.toml").profile == 3
-    assert "profile = 3" in (target / "harness.toml").read_text(encoding="utf-8")
+    assert config.load(target / ".harness" / "config.toml").profile == 3
+    assert "profile = 3" in (target / ".harness" / "config.toml").read_text(encoding="utf-8")
 
 
 def test_init_skills_resolves_transitive_requires_skills_and_exclude_skills(
@@ -773,7 +833,7 @@ def test_init_skills_resolves_transitive_requires_skills_and_exclude_skills(
 
     assert (target / ".claude" / "skills" / "schema-drift-gatekeeper" / "SKILL.md").is_file()
     assert (target / ".claude" / "skills" / "data-contracts-odcs" / "SKILL.md").is_file()
-    assert config.load(target / "harness.toml").skills == ("schema-drift-gatekeeper",)
+    assert config.load(target / ".harness" / "config.toml").skills == ("schema-drift-gatekeeper",)
     assert check_tamper.verify(target) == []
 
     target = make_target(tmp_path, "app-exclude")
@@ -834,14 +894,14 @@ def test_init_upgrade_preserves_existing_harness_toml_selection_when_flags_omitt
 
     assert run_init(target, "--force") == 0
 
-    assert (target / "harness" / "packs" / "python" / "pack.toml").is_file()
+    assert (target / ".harness" / "packs" / "python" / "pack.toml").is_file()
     for skill in ("repo-map", "pr-impact-analysis", "verify-app"):
         assert (target / ".claude" / "skills" / skill / "SKILL.md").is_file()
     assert (
         verify_skill.read_bytes()
         == (SOURCE / "plugin" / "skills" / "verify-app" / "SKILL.md").read_bytes()
     )
-    cfg = config.load(target / "harness.toml")
+    cfg = config.load(target / ".harness" / "config.toml")
     assert cfg.profile == 2
     assert cfg.packs == ("python",)
     assert cfg.skills == ("verify-app",)
@@ -854,7 +914,7 @@ def test_init_sync_config_patches_existing_harness_toml_preserving_comments(
     target = make_target(tmp_path)
     assert run_init(target, "--packs", "python") == 0
 
-    harness_toml = target / "harness.toml"
+    harness_toml = target / ".harness" / "config.toml"
     custom_block = (
         "\n# comentario-do-projeto\n"
         "[[gates]]\n"
@@ -881,8 +941,8 @@ def test_init_sync_config_patches_existing_harness_toml_preserving_comments(
         == 0
     )
     out = capsys.readouterr().out
-    assert "kept: harness.toml" in out
-    assert "WARNING: harness.toml was kept" in out
+    assert "kept: .harness/config.toml" in out
+    assert "WARNING: .harness/config.toml was kept" in out
     assert harness_toml.read_text(encoding="utf-8") == before_text
 
     assert (
@@ -916,3 +976,359 @@ def test_harness_toml_template_declares_determinism_section_with_lf() -> None:
     assert b"\r\n" not in raw
     data = tomllib.loads(raw.decode("utf-8"))
     assert data["determinism"] == {"include": [], "exempt_paths": []}
+
+
+def test_init_dotdir_creates_harness_motor_artifacts(tmp_path: Path) -> None:
+    target = make_target(tmp_path, "motor-dotdir")
+
+    assert run_init(target, "--packs", "python") == 0
+
+    assert (target / ".harness" / "config.toml").is_file()
+    assert (target / ".harness" / "core.toml").is_file()
+    assert (target / ".harness" / "baseline.json").is_file()
+    assert (target / ".harness" / "catalog.toml").is_file()
+    assert (target / ".harness" / "runtime" / "cli.py").is_file()
+    assert (target / ".harness" / "runtime" / "verify.py").is_file()
+    assert (target / ".harness" / "packs" / "python" / "pack.toml").is_file()
+    assert check_tamper.verify(target) == []
+
+
+def test_init_dotdir_projects_catalog_toml(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target) == 0
+
+    assert (target / ".harness" / "catalog.toml").read_bytes() == (
+        SOURCE / "harness" / "catalog.toml"
+    ).read_bytes()
+    assert not (target / "harness" / "catalog.toml").exists()
+
+
+def test_init_dotdir_omits_init_and_catalog_from_runtime(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target) == 0
+
+    runtime_dir = target / ".harness" / "runtime"
+    assert not (runtime_dir / "init.py").exists()
+    assert not (runtime_dir / "catalog.py").exists()
+    assert (runtime_dir / "verify.py").is_file()
+
+
+def test_init_dotdir_pack_omits_rules_dir_and_rewrites_pack_toml(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+    source_pack_bytes = (SOURCE / "harness" / "packs" / "research-guard" / "pack.toml").read_bytes()
+
+    assert run_init(target, "--packs", "python,research-guard") == 0
+
+    assert not (target / ".harness" / "packs" / "python" / "rules").exists()
+    assert not (target / ".harness" / "packs" / "research-guard" / "rules").exists()
+    assert (target / ".claude" / "rules" / "packs" / "python.md").is_file()
+    assert (target / ".claude" / "rules" / "packs" / "research-policy.md").is_file()
+    assert (
+        target / ".harness" / "packs" / "research-guard" / "scripts" / "research_guard.py"
+    ).is_file()
+    py_pack = (target / ".harness" / "packs" / "python" / "pack.toml").read_text(encoding="utf-8")
+    rg_pack = (target / ".harness" / "packs" / "research-guard" / "pack.toml").read_text(
+        encoding="utf-8"
+    )
+    assert ".harness/packs/python/scripts/" in py_pack
+    assert not re.search(r"(?<![.\w/])harness/packs/python/scripts/", py_pack)
+    assert ".harness/packs/research-guard/scripts/research_guard.py" in rg_pack
+    assert not re.search(r"(?<![.\w/])harness/packs/research-guard/", rg_pack)
+    assert (
+        SOURCE / "harness" / "packs" / "research-guard" / "pack.toml"
+    ).read_bytes() == source_pack_bytes
+
+
+def test_init_dotdir_creates_zero_root_scripts_or_harness_dirs(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target, "--packs", "python,terraform") == 0
+
+    assert not (target / "scripts").exists()
+    assert not (target / "harness").exists()
+    assert not (target / "harness.toml").exists()
+
+
+@pytest.mark.parametrize(
+    ("profile_args", "expect_adr"),
+    [
+        (("--profile", "1"), False),
+        (("--profile", "2"), True),
+        (("--profile", "3"), True),
+        ((), True),
+    ],
+    ids=["profile-1", "profile-2", "profile-3", "profile-default"],
+)
+def test_init_dotdir_adr_template_by_profile(
+    tmp_path: Path, profile_args: tuple[str, ...], expect_adr: bool
+) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target, *profile_args) == 0
+
+    assert (target / "docs" / "adr" / "0000-template.md").is_file() is expect_adr
+    assert check_structure.check_all(target) == []
+
+
+def test_init_dotdir_profile_1_preserves_existing_adr_template(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+    adr_path = target / "docs" / "adr" / "0000-template.md"
+    adr_path.parent.mkdir(parents=True)
+    adr_path.write_text("# Custom ADR\n", encoding="utf-8")
+
+    assert run_init(target, "--profile", "1") == 0
+
+    assert adr_path.read_text(encoding="utf-8") == "# Custom ADR\n"
+
+
+def test_init_rewrites_core_toml_commands_to_dotdir_runtime() -> None:
+    import tomllib
+
+    raw = (SOURCE / "harness" / "core.toml").read_bytes()
+    # Calls the internal helper specified in design.md; no public seam exists.
+    rewritten = init._rewrite_core_toml(raw)  # pyright: ignore[reportPrivateUsage]
+    text = rewritten.decode("utf-8")
+
+    assert "scripts/harness/" not in text
+    assert ".harness/runtime/" in text
+    parsed = config.parse(tomllib.loads(text))
+    assert all(
+        gate.command[1].startswith(".harness/runtime/")
+        for gate in parsed.gates
+        if len(gate.command) > 1 and gate.command[0] == "python"
+    )
+
+    with pytest.raises(init.InitError):
+        # Calls the internal helper specified in design.md; no public seam exists.
+        init._rewrite_core_toml(b"[[gates]\nbroken = true\n")  # pyright: ignore[reportPrivateUsage]
+
+
+def test_init_rewrites_pack_toml_commands_without_mutating_source() -> None:
+    import tomllib
+
+    pack_path = SOURCE / "harness" / "packs" / "api-contracts" / "pack.toml"
+    before = pack_path.read_bytes()
+    # Calls the internal helper specified in design.md; no public seam exists.
+    rewritten = init._rewrite_pack_toml(before, "api-contracts")  # pyright: ignore[reportPrivateUsage]
+    text = rewritten.decode("utf-8")
+
+    assert not re.search(r"(?<![.\w/])harness/packs/api-contracts/", text)
+    assert ".harness/packs/api-contracts/" in text
+    assert isinstance(tomllib.loads(text), dict)
+    assert pack_path.read_bytes() == before
+
+    with pytest.raises(init.InitError):
+        # Calls the internal helper specified in design.md; no public seam exists.
+        init._rewrite_pack_toml(b"[pack\nbroken = 1\n", "python")  # pyright: ignore[reportPrivateUsage]
+
+
+def _seed_legacy_consumer(target: Path, *, harness_toml_text: str | None = None) -> None:
+    (target / "scripts" / "harness").mkdir(parents=True)
+    for py_file in (SOURCE / "scripts" / "harness").glob("*.py"):
+        (target / "scripts" / "harness" / py_file.name).write_bytes(py_file.read_bytes())
+    (target / "harness").mkdir(parents=True)
+    (target / "harness" / "core.toml").write_bytes((SOURCE / "harness" / "core.toml").read_bytes())
+    (target / "harness" / "baseline.json").write_text(
+        '{"version": 2, "files": {}}\n', encoding="utf-8"
+    )
+    (target / "harness" / "catalog.toml").write_bytes(
+        (SOURCE / "harness" / "catalog.toml").read_bytes()
+    )
+    shutil.copytree(
+        SOURCE / "harness" / "packs" / "research-guard",
+        target / "harness" / "packs" / "research-guard",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    cfg_text = (
+        harness_toml_text
+        if harness_toml_text is not None
+        else '[project]\nname = "legado"\n\n[packs]\nenabled = ["research-guard"]\n'
+    )
+    (target / "harness.toml").write_bytes(cfg_text.encode("utf-8"))
+    (target / "tools").mkdir(parents=True, exist_ok=True)
+    (target / "tools" / "meu_hook.py").write_text("import sys\n\nsys.exit(0)\n", encoding="utf-8")
+    hooks_tpl = json.loads(
+        (SOURCE / "harness" / "templates" / "settings.claude.json").read_text("utf-8")
+    )
+    rg_cmd = "python harness/packs/research-guard/scripts/research_guard.py"
+    pre_list = list(hooks_tpl["hooks"]["PreToolUse"])
+    pre_list.append(
+        {
+            "matcher": "",
+            "hooks": [{"type": "command", "command": rg_cmd, "timeout": 30}],
+        }
+    )
+    pre_list.append(
+        {
+            "matcher": "",
+            "hooks": [{"type": "command", "command": "python tools/meu_hook.py", "timeout": 10}],
+        }
+    )
+    hooks_tpl["hooks"]["PreToolUse"] = pre_list
+    settings_path = target / ".claude" / "settings.json"
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_bytes((json.dumps(hooks_tpl, indent=2) + "\n").encode("utf-8"))
+
+
+def test_init_detects_legacy_layout_and_plans_migration(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+    _seed_legacy_consumer(target)
+
+    actions = init.plan(SOURCE, init.Options(target=target, packs=("research-guard",), force=True))
+    by_path = {action.path: action.status for action in actions}
+
+    assert by_path[".harness/config.toml"] == "migrate"
+    assert by_path["harness.toml"] == "remove"
+    assert by_path["harness/core.toml"] == "remove"
+    assert by_path["harness/baseline.json"] == "remove"
+    assert by_path["harness/catalog.toml"] == "remove"
+    assert by_path["scripts/harness/cli.py"] == "remove"
+    assert by_path["scripts/harness/init.py"] == "remove"
+    assert by_path["harness/packs/research-guard/pack.toml"] == "remove"
+    assert by_path["harness/packs/research-guard/rules/research-policy.md"] == "remove"
+    assert by_path[".claude/settings.json"] == "merge"
+
+
+def test_init_migrates_harness_toml_byte_for_byte_with_comments(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+    legacy_text = (
+        "# comentario importante do cliente\r\n"
+        "[project]\r\n"
+        'name = "legado"\r\n'
+        "profile = 2\r\n\r\n"
+        "[packs]\r\n"
+        'enabled = ["research-guard"]\r\n'
+    )
+    _seed_legacy_consumer(target, harness_toml_text=legacy_text)
+    expected_bytes = legacy_text.encode("utf-8")
+
+    assert run_init(target, "--force") == 0
+
+    assert (target / ".harness" / "config.toml").read_bytes() == expected_bytes
+    assert not (target / "harness.toml").exists()
+    assert config.load(target / ".harness" / "config.toml").profile == 2
+
+
+def test_init_never_overwrites_existing_dotdir_config_even_with_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = make_target(tmp_path)
+    _seed_legacy_consumer(target, harness_toml_text='[project]\nname = "antigo"\n')
+    (target / ".harness").mkdir()
+    existing_bytes = b'# ja migrado\n[project]\nname = "novo"\n'
+    (target / ".harness" / "config.toml").write_bytes(existing_bytes)
+    capsys.readouterr()
+
+    assert run_init(target, "--force") == 0
+
+    out = capsys.readouterr().out
+    assert "kept: .harness/config.toml" in out
+    assert (target / ".harness" / "config.toml").read_bytes() == existing_bytes
+
+
+def test_init_migration_preserves_third_party_hooks_and_upgrades_kit_hooks(
+    tmp_path: Path,
+) -> None:
+    target = make_target(tmp_path)
+    _seed_legacy_consumer(target)
+
+    # Without --force, legacy kit hook paths conflict and write nothing.
+    assert run_init(target, "--packs", "research-guard") == 1
+    assert (target / "harness.toml").is_file()
+
+    # With --force, kit/pack hooks upgrade to .harness/ and third-party hooks stay intact.
+    assert run_init(target, "--packs", "research-guard", "--force") == 0
+    doc = json.loads((target / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    cmds = [h["command"] for item in doc["hooks"]["PreToolUse"] for h in item["hooks"]]
+    assert "python tools/meu_hook.py" in cmds
+    assert 'python "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py" hook pre --agent claude' in cmds
+    assert (
+        'python "${CLAUDE_PROJECT_DIR}/.harness/packs/research-guard/scripts/research_guard.py"'
+        in cmds
+    )
+    assert check_structure.check_all(target) == []
+
+
+def test_init_migration_removes_only_kit_owned_and_keeps_project_files(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+    _seed_legacy_consumer(target)
+    (target / "scripts" / "custom.py").write_text("print('custom')\n", encoding="utf-8")
+    (target / "scripts" / "harness" / "custom_local.py").write_text(
+        "# local script\n", encoding="utf-8"
+    )
+    (target / "harness" / "notas.txt").write_text("notas do projeto\n", encoding="utf-8")
+
+    assert run_init(target, "--packs", "research-guard", "--force") == 0
+
+    assert (target / "scripts" / "custom.py").read_text(encoding="utf-8") == "print('custom')\n"
+    assert (target / "scripts" / "harness" / "custom_local.py").read_text(
+        encoding="utf-8"
+    ) == "# local script\n"
+    assert (target / "harness" / "notas.txt").read_text(encoding="utf-8") == "notas do projeto\n"
+    assert not (target / "scripts" / "harness" / "cli.py").exists()
+    assert not (target / "harness" / "core.toml").exists()
+    assert not (target / "harness" / "baseline.json").exists()
+    assert not (target / "harness" / "packs").exists()
+    assert not (target / "harness.toml").exists()
+
+
+def test_init_migration_dry_run_makes_zero_fs_changes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = make_target(tmp_path)
+    _seed_legacy_consumer(target)
+    before = snapshot(target)
+    capsys.readouterr()
+
+    assert run_init(target, "--packs", "research-guard", "--force", "--dry-run") == 0
+
+    out = capsys.readouterr().out
+    assert "migrate: .harness/config.toml" in out
+    assert "remove: harness.toml" in out
+    assert "remove: scripts/harness/cli.py" in out
+    assert snapshot(target) == before
+
+
+def test_init_migration_with_sync_config_migrates_and_patches_dotdir_config(
+    tmp_path: Path,
+) -> None:
+    target = make_target(tmp_path)
+    _seed_legacy_consumer(
+        target,
+        harness_toml_text=(
+            "# comentario preservado\n"
+            "[project]\n"
+            'name = "legado"\n\n'
+            "[packs]\n"
+            'enabled = ["research-guard"]\n'
+        ),
+    )
+
+    assert run_init(target, "--profile", "2", "--packs", "python", "--sync-config", "--force") == 0
+
+    assert not (target / "harness.toml").exists()
+    text = (target / ".harness" / "config.toml").read_text(encoding="utf-8")
+    assert "# comentario preservado" in text
+    cfg = config.load(target / ".harness" / "config.toml")
+    assert cfg.profile == 2
+    assert cfg.packs == ("python",)
+
+
+def test_init_antigravity_dotdir_tree_structure(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target, "--packs", "python") == 0
+
+    assert (target / "CLAUDE.md").is_file()
+    assert (target / ".claude" / "settings.json").is_file()
+    assert (target / ".claude" / "rules" / "core" / "security.md").is_file()
+    assert (target / ".claude" / "rules" / "packs" / "python.md").is_file()
+    assert (target / ".claude" / "agents" / "implementer.md").is_file()
+    assert (target / ".claude" / "skills" / "spec-driven" / "SKILL.md").is_file()
+    assert (target / ".harness" / "config.toml").is_file()
+    assert (target / ".harness" / "core.toml").is_file()
+    assert (target / ".harness" / "baseline.json").is_file()
+    assert (target / ".harness" / "runtime" / "cli.py").is_file()
+    assert check_structure.check_all(target) == []

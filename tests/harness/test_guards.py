@@ -348,7 +348,8 @@ CASES = [
     ("shell", "cp evil/core.toml harness/", "", True),
     ("shell", "Copy-Item notes.md .claude", "", False),
     ("shell", "rm -r harness/packs/node", "", False),
-    ("shell", "rm -r .claude/rules", "", False),
+    ("shell", "rm -r .claude/rules", "", True),
+    ("shell", "rm -r .claude/rules/project", "", False),
     ("shell", "mv src/old.py src/new.py", "", False),
     ("shell", "Remove-Item tests/tmp -Recurse", "", False),
     ("shell", "cp -r .claude backup", "", False),
@@ -2546,3 +2547,183 @@ def test_safe_value_patterns_do_not_apply_to_tool_arguments(tmp_path: Path) -> N
     assert guards.secret_in_write(as_write, config_path=cfg) is None
     assert guards.secret_in_write(as_mcp, config_path=cfg)
     assert guards.secret_in_write(as_subagent, config_path=cfg)
+
+
+def _evaluate_dotdir_guards(raw: str, root: Path) -> list[tuple[str, str]]:
+    event = payload.parse("claude", "pre", raw)
+    hits: list[tuple[str, str]] = []
+    for name, reason in (
+        ("privileged_config", guards.privileged_config(event, root=root)),
+        ("dangerous_shell", guards.dangerous_shell(event)),
+        (
+            "harness_integrity",
+            guards.harness_integrity(event, root=root, state_dir=root / ".state"),
+        ),
+    ):
+        if reason is not None:
+            hits.append((name, reason))
+    return hits
+
+
+@pytest.mark.parametrize("variant", ["write_to_file", "multi_replace_file_content"])
+@pytest.mark.parametrize(
+    ("rel_path", "content"),
+    [
+        (".harness/core.toml", "[controls]\n"),
+        (".harness/baseline.json", "{}"),
+        (".harness/runtime/guards.py", "ALL = ()\n"),
+        (".harness/runtime/cli.py", "x = 1\n"),
+        (".harness/packs/python/pack.toml", "[pack]\nname = 'python'\n"),
+        (".harness/packs/python/scripts/audit_deps.py", "x = 1\n"),
+        (".claude/rules/core/security.md", "# sec\n"),
+        (".claude/rules/packs/python.md", "# py\n"),
+    ],
+)
+def test_guards_block_writes_to_dotdir_kit_and_claude_kit_rules(
+    tmp_path: Path,
+    variant: str,
+    rel_path: str,
+    content: str,
+) -> None:
+    target = str(tmp_path / rel_path)
+    raw = envelope(variant, tool_args(variant, target, content), tmp_path)
+
+    hits = _evaluate_dotdir_guards(raw, tmp_path)
+    assert hits
+    assert any(name in ("privileged_config", "harness_integrity") for name, _ in hits)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf .harness",
+        "Remove-Item -Recurse .harness",
+        "mv .harness tmp",
+        r"del .harness\core.toml",
+        "echo {} > .harness/core.toml",
+        "echo {} > .harness/baseline.json",
+        "echo x > .harness/runtime/guards.py",
+        "echo x > .harness/packs/python/pack.toml",
+        "rm -rf .claude/rules/core",
+        "rm -rf .claude/rules/packs",
+        "Remove-Item -Recurse .claude/rules/core",
+        "echo x > .claude/rules/core/security.md",
+        "echo x > .claude/rules/packs/python.md",
+        "python -c \"import shutil; shutil.rmtree('.harness')\"",
+        "python -c \"from pathlib import Path; Path('.harness/runtime/guards.py').unlink()\"",
+        "python -c\"import shutil; shutil.rmtree('.harness')\"",
+        "python -c\"from pathlib import Path; Path('.harness/runtime/guards.py').unlink()\"",
+        "python -c\"import shutil; shutil.rmtree('.claude/rules')\"",
+        "python -uc \"import shutil; shutil.rmtree('.harness')\"",
+        "python -uc\"from pathlib import Path; Path('.harness/runtime/guards.py').unlink()\"",
+        "python -uc \"import shutil; shutil.rmtree('.claude/rules')\"",
+        "python.exe -c\"import shutil; shutil.rmtree('.harness')\"",
+        "py.exe -c\"import shutil; shutil.rmtree('.harness')\"",
+        "python3.11 -c\"import shutil; shutil.rmtree('.harness')\"",
+        'python -c "import sys, shutil; shutil.rmtree(sys.argv[1])" .harness',
+        'find .claude/rules -name "*.md" -delete',
+        'find .claude -name "security.md" -delete',
+        'Remove-Item -Recurse .claude -Include "*.md"',
+        'find .harness -name "pack.toml" -delete',
+        'Remove-Item -Recurse .harness -Include "pack.toml"',
+        'find .harness -name "research_guard.py" -delete',
+        'Remove-Item -Recurse .harness -Include "tf_guard.py"',
+        'Remove-Item -Recurse .harness -Filter "audit_deps.py"',
+        'find .claude/rules -name "python.md" -delete',
+        'find .claude/rules -path "*/packs/python.md" -delete',
+        'Remove-Item -Recurse .claude/rules -Include "python.md"',
+        'Remove-Item -Recurse .claude/rules -Filter "terraform.md"',
+    ],
+)
+def test_guards_block_destructive_shell_on_dotdir_and_kit_rules(
+    tmp_path: Path, command: str
+) -> None:
+    raw = envelope("run_command", {"CommandLine": command, "Cwd": str(tmp_path)}, tmp_path)
+
+    hits = _evaluate_dotdir_guards(raw, tmp_path)
+    assert hits
+    assert any(
+        name in ("dangerous_shell", "privileged_config", "harness_integrity") for name, _ in hits
+    )
+
+
+def test_guards_block_root_find_matching_existing_pack_files(tmp_path: Path) -> None:
+    pack_script = tmp_path / ".harness" / "packs" / "research-guard" / "scripts"
+    pack_script.mkdir(parents=True)
+    (pack_script / "research_guard.py").write_text("# guard\n", encoding="utf-8")
+    pack_rule = tmp_path / ".claude" / "rules" / "packs"
+    pack_rule.mkdir(parents=True)
+    (pack_rule / "python.md").write_text("# py\n", encoding="utf-8")
+
+    for cmd in (
+        'find . -name "research_guard.py" -delete',
+        'find . -name "python.md" -delete',
+    ):
+        raw = envelope("run_command", {"CommandLine": cmd, "Cwd": str(tmp_path)}, tmp_path)
+        hits = _evaluate_dotdir_guards(raw, tmp_path)
+        assert hits, f"expected {cmd!r} to be blocked"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'find docs -name "*.md" -delete',
+        'find .claude/rules/project -name "*.md" -delete',
+    ],
+)
+def test_guards_do_not_false_positive_on_non_protected_find_filters(
+    tmp_path: Path, command: str
+) -> None:
+    event = Event("claude", "pre", "run_command", "shell", (), command, str(tmp_path))
+    assert guards.privileged_config(event, root=tmp_path) is None
+    assert guards.harness_integrity(event, root=tmp_path, state_dir=tmp_path / ".state") is None
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "content"),
+    [
+        (".harness/config.toml", '[project]\nname = "demo"\n'),
+        (".claude/rules/project/product.md", "# Product\n"),
+    ],
+)
+def test_guards_allow_project_owned_dotdir_config_and_claude_project_rules(
+    tmp_path: Path, rel_path: str, content: str
+) -> None:
+    target = str(tmp_path / rel_path)
+    clean = Event("claude", "pre", "write_to_file", "write", (target,), content, str(tmp_path))
+    leaked = Event(
+        "claude",
+        "pre",
+        "write_to_file",
+        "write",
+        (target,),
+        f"KEY = '{AWS_KEY}'",
+        str(tmp_path),
+    )
+
+    assert guards.privileged_config(clean, root=tmp_path) is None
+    assert guards.harness_integrity(clean, root=tmp_path, state_dir=tmp_path / ".state") is None
+    secret_reason = guards.secret_in_write(leaked)
+    assert secret_reason is not None
+    assert "aws-access-key-id" in secret_reason
+
+
+def test_guards_keep_defensive_protection_on_legacy_paths(tmp_path: Path) -> None:
+    for rel, content in (
+        ("harness/core.toml", "[controls]\n"),
+        ("harness/baseline.json", "{}"),
+        ("scripts/harness/cli.py", "x = 1\n"),
+        ("scripts/harness/hook/__init__.py", "x = 1\n"),
+    ):
+        raw = envelope(
+            "write_to_file", tool_args("write_to_file", str(tmp_path / rel), content), tmp_path
+        )
+        assert _evaluate_dotdir_guards(raw, tmp_path)
+
+    for cmd in (
+        "rm -rf scripts/harness",
+        "Set-Content scripts/harness/guards.py 'x'",
+        "echo {} > harness/core.toml",
+    ):
+        raw = envelope("run_command", {"CommandLine": cmd, "Cwd": str(tmp_path)}, tmp_path)
+        assert _evaluate_dotdir_guards(raw, tmp_path)

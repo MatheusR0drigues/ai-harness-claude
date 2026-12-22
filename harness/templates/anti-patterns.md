@@ -1,6 +1,6 @@
 ---
 paths:
-  - ".claude/rules/anti-patterns.md"
+  - ".claude/rules/project/anti-patterns.md"
 ---
 
 # Anti-padrões do Projeto

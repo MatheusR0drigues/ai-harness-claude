@@ -192,6 +192,7 @@ def test_run_checks_passes_on_a_healthy_repository(tmp_path: Path) -> None:
         "hooks",
         "core-bundle",
         "local-agents",
+        "rules",
         "executable:uv",
         "uv",
         "venv",
@@ -324,7 +325,12 @@ def test_local_agents_check_pass_and_fail(tmp_path: Path) -> None:
 def write_core_bundle(root: Path) -> None:
     """Create the standalone Core Bundle files under `.claude/`."""
     for rule in init.CORE_RULES:
-        path = root / ".claude" / "rules" / rule
+        rules_dir = (
+            root / ".claude" / "rules" / "core"
+            if (root / ".harness").is_dir()
+            else root / ".claude" / "rules"
+        )
+        path = rules_dir / rule
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# rule\n", encoding="utf-8")
     for agent in init.CORE_AGENTS:
@@ -421,9 +427,9 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.17.0"
+    assert doctor.KIT_VERSION == "0.18.0"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.17.0 (standalone)"
+        "kit-version", True, "ai-harness 0.18.0 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -434,8 +440,8 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.17.0" in out
-    assert "[PASS] kit-version: ai-harness 0.17.0 (standalone)" in out
+    assert "0.18.0" in out
+    assert "[PASS] kit-version: ai-harness 0.18.0 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
 
@@ -566,6 +572,93 @@ def test_doctor_ecosystem_check_conditional_and_sha256_lf_verified(tmp_path: Pat
         )
         assert not sym_checks["ecosystem"].ok
         assert "symlink" in sym_checks["ecosystem"].detail
+
+
+def _write_dotdir_repo(root: Path, project: str = "", hooks: str = "{}") -> Path:
+    (root / ".harness").mkdir(parents=True, exist_ok=True)
+    (root / ".harness" / "core.toml").write_text("", encoding="utf-8")
+    (root / ".venv").mkdir(exist_ok=True)
+    (root / ".claude").mkdir(exist_ok=True)
+    (root / ".claude" / "settings.json").write_text(hooks, encoding="utf-8")
+    cfg = root / ".harness" / "config.toml"
+    cfg.write_text(project, encoding="utf-8")
+    return cfg
+
+
+def test_doctor_validates_dotdir_consumer_without_pack_rules_dir(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "dotdir-consumer"
+    _write_dotdir_repo(
+        repo,
+        '[project]\nname = "app"\nprofile = 2\n\n[packs]\nenabled = ["data-engineering"]\n',
+    )
+    write_core_bundle(repo)
+    shutil.copy2(init.SOURCE_ROOT / "harness" / "catalog.toml", repo / ".harness" / "catalog.toml")
+    pack_manifest = repo / ".harness" / "packs" / "data-engineering" / "pack.toml"
+    pack_manifest.parent.mkdir(parents=True, exist_ok=True)
+    pack_manifest.write_text(
+        '[pack]\nname = "data-engineering"\ndescription = "Data pack."\n'
+        'rules = ["rules/medallion.md"]\nskills = ["medallion-lakeflow"]\n',
+        encoding="utf-8",
+    )
+    for slug in ("repo-map", "pr-impact-analysis", "medallion-lakeflow"):
+        skill = repo / ".claude" / "skills" / slug / "SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text(f"---\nname: {slug}\ndescription: {'d' * 40}\n---\n", encoding="utf-8")
+    pack_rule = repo / ".claude" / "rules" / "packs" / "medallion.md"
+    pack_rule.parent.mkdir(parents=True, exist_ok=True)
+    pack_rule.write_text("---\npaths:\n  - **/*.py\n---\n# m\n", encoding="utf-8")
+
+    checks = by_name(doctor.run_checks(runner=FakeRunner(), which=only_uv, root=repo))
+
+    assert checks["config"].ok
+    assert (
+        checks["config"].detail
+        == ".harness/core.toml + .harness/config.toml loaded (0 gate(s), packs: data-engineering)"
+    )
+    assert checks["pack:data-engineering"].ok
+    assert checks["pack:data-engineering"].detail == ".harness/packs/data-engineering/pack.toml"
+    assert checks["selected-skills"].ok
+    assert checks["local-agents"].ok
+    assert doctor.main([], runner=FakeRunner(), which=only_uv, root=repo) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "DOCTOR PASSED"
+
+
+def test_doctor_messages_match_active_layout_paths(tmp_path: Path) -> None:
+    dotdir = tmp_path / "dotdir"
+    _write_dotdir_repo(dotdir, '[packs]\nenabled = ["node"]\n')
+    (dotdir / ".harness" / "core.toml").unlink()
+    (dotdir / ".claude" / "settings.json").unlink()
+    agents_dir = dotdir / ".claude" / "agents"
+    agents_dir.mkdir(parents=True)
+    (agents_dir / "custom-researcher.md").write_text(
+        "---\nname: researcher\n---\n", encoding="utf-8"
+    )
+
+    dot_checks = by_name(doctor.run_checks(runner=FakeRunner(), which=only_uv, root=dotdir))
+
+    assert not dot_checks["config"].ok
+    assert ".harness/core.toml" in dot_checks["config"].detail
+    assert ".harness/config.toml" in dot_checks["config"].hint
+    assert ".harness/runtime/config.py" in dot_checks["config"].hint
+    assert not dot_checks["hooks"].ok
+    assert ".harness/runtime/cli.py" in dot_checks["hooks"].hint
+    assert ".harness/runtime/check_structure.py" in dot_checks["hooks"].hint
+    assert not dot_checks["pack:node"].ok
+    assert ".harness/config.toml" in dot_checks["pack:node"].detail
+    assert ".harness/packs/node/pack.toml" in dot_checks["pack:node"].detail
+    assert ".harness/runtime/cli.py" in dot_checks["pack:node"].hint
+    assert not dot_checks["local-agents"].ok
+    assert ".harness/config.toml [agents].allow_override" in dot_checks["local-agents"].hint
+
+    src = tmp_path / "source"
+    write_repo(src, '[packs]\nenabled = ["node"]\n')
+    (src / "harness" / "core.toml").unlink()
+    src_checks = by_name(doctor.run_checks(runner=FakeRunner(), which=only_uv, root=src))
+    assert "harness/core.toml" in src_checks["config"].detail
+    assert "scripts/harness/config.py" in src_checks["config"].hint
+    assert "scripts/harness/cli.py" in src_checks["pack:node"].hint
 
 
 def test_doctor_check_ecosystem_validates_spec_lock(
