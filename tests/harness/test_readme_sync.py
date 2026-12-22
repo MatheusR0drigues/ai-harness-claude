@@ -6,6 +6,7 @@ README propagates to every variant.
 
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -56,3 +57,66 @@ def test_docs_catalog_md_stays_in_sync_with_catalog_toml() -> None:
         assert entry.regime in catalog_doc, (
             f"docs/CATALOG.md misses regime `{entry.regime}` for `{slug}`"
         )
+
+
+def test_catalog_skill_counts_and_web_ui_sync() -> None:
+    plugin_manifest = json.loads((ROOT / "plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert "Claude Code" in plugin_manifest["description"]
+
+    catalog_doc = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
+    assert "## Skills do Catálogo (`45` em `plugin/skills/`)" in catalog_doc
+    assert "### Regime `constellation` (`22`, vinculadas a packs)" in catalog_doc
+
+    web_ui_catalog_row = next(
+        (line for line in catalog_doc.splitlines() if line.startswith("| `web-ui` |")), ""
+    )
+    assert "`frontend-visual-craft`" in web_ui_catalog_row
+
+    fvc_row = next(
+        (
+            line
+            for line in catalog_doc.splitlines()
+            if line.startswith("| `frontend-visual-craft` |")
+        ),
+        "",
+    )
+    assert "`constellation`" in fvc_row
+    assert "`web-ui`" in fvc_row
+    for composed in (
+        "`dtcg-design-tokens`",
+        "`dataviz-accessibility-darkmode`",
+        "`verify-app`",
+        "`playwright-edge-synthetic`",
+    ):
+        assert composed in fvc_row, f"docs/CATALOG.md frontend-visual-craft misses {composed}"
+
+    dtcg_row = next(
+        (line for line in catalog_doc.splitlines() if line.startswith("| `dtcg-design-tokens` |")),
+        "",
+    )
+    dataviz_row = next(
+        (
+            line
+            for line in catalog_doc.splitlines()
+            if line.startswith("| `dataviz-accessibility-darkmode` |")
+        ),
+        "",
+    )
+    assert "`frontend-visual-craft`" in dtcg_row
+    assert "`frontend-visual-craft`" in dataviz_row
+
+    assert "45 skills" in README
+    assert "plugin/skills/` (45)" in README
+    web_ui_readme_row = next(
+        (line for line in README.splitlines() if line.startswith("| `web-ui` |")), ""
+    )
+    assert "`frontend-visual-craft`" in web_ui_readme_row
+
+    setup_skill = (ROOT / "plugin" / "skills" / "harness-setup" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    web_ui_setup_row = next(
+        (line for line in setup_skill.splitlines() if line.startswith("| `web-ui` |")), ""
+    )
+    assert "3 skills" in web_ui_setup_row
+    assert "`frontend-visual-craft`" in web_ui_setup_row

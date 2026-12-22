@@ -4,6 +4,17 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.13.0] - 2026-12-21
+
+### Adicionado
+
+- **Skill de constelação `frontend-visual-craft` ([ADR-0056](docs/adr/0056-frontend-visual-craft-skill-and-web-ui-hardening.md)):** adiciona `plugin/skills/frontend-visual-craft/SKILL.md` cobrindo 6 pilares verificáveis (abertura por formato sem hero `100vh` em workspaces, tipografia fluida `clamp()`/`calc(rem + vw)` com limite de famílias/tamanhos, corte de ornamentos não-interativos, paleta intencional em W3C DTCG `oklch`/WCAG 2.2 AA/Dark Mode tonal, motion explícito sem `transition: all` e copy objetiva, mídia própria com *aspect ratio* e crítica visual em `1280x800`/`390x844` integrada a `verify-app` e `playwright-edge-synthetic` sob guardas `LLM01`/`LLM02`), com cobertura de testes em `tests/harness/test_rule_content.py`, `tests/harness/test_profiles.py` e `tests/harness/test_config.py`.
+
+### Alterado
+
+- **Pack `web-ui`, ponte em `ui_ux_design.md` e paridade para `45` skills:** registra `frontend-visual-craft` em `harness/packs/web-ui/pack.toml` e `harness/catalog.toml` (`22` `constellation`, `composes_with` recíproco e `CORE_SKILL_NAMES` intacto em `6`), inclui ponte enxuta em `harness/packs/web-ui/rules/ui_ux_design.md` preservando `< 24000` bytes e todos os pisos existentes, e sincroniza `plugin/plugin.json`, `docs/CATALOG.md`, `README.md`, `plugin/skills/harness-setup/SKILL.md`, `tools/export_claude.py` e `tools/export_openbot.py`.
+- **Bump sincronizado para `0.13.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `scripts/harness/doctor.py` (`KIT_VERSION`) e `CHANGELOG.md`, mantendo `scripts/harness/cli.py` (ADR-0009) e `harness/baseline.json` (refresh humano via `check_tamper.py --update`, [ADR-0014](docs/adr/0014-tamper-detection-baseline.md)) preservados.
+
 ## [0.12.1] - 2026-12-20
 
 ### Alterado
