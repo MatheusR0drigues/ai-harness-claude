@@ -1891,6 +1891,81 @@ def _resolve_handoff_path(
 DEFAULT_TRANSPORT = "claude"
 SUPPORTED_TRANSPORTS: tuple[str, ...] = ("claude",)
 _MAX_DISPATCH_TIMEOUT = 10.0
+_CLAUDE_DESKTOP_MIN_BG_CHARS = 80
+
+
+def _slugify_session_name(target_repo: str, correlation_id: str) -> str:
+    target_slug = target_repo.rsplit("/", 1)[-1] if "/" in target_repo else target_repo
+    raw = f"handoff-{target_slug}-{correlation_id}".lower()
+    collapsed = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")
+    truncated = collapsed[:64].rstrip("-")
+    return truncated or "handoff-session"
+
+
+def _resolve_target_cwd(ledger: Mapping[str, object], target_repo: str) -> str | None:
+    target_lower = target_repo.lower()
+    target_slug_lower = target_lower.rsplit("/", 1)[-1] if "/" in target_lower else target_lower
+    raw_participants = ledger.get("participants")
+    if not isinstance(raw_participants, dict):
+        return None
+    participants = cast(dict[str, dict[str, object]], raw_participants)
+    for key in sorted(participants):
+        rec = participants[key]
+        repo_val = rec.get("repo")
+        repo_str = repo_val.lower() if isinstance(repo_val, str) else ""
+        repo_slug = repo_str.rsplit("/", 1)[-1] if "/" in repo_str else repo_str
+        key_lower = key.lower()
+        if target_lower in {repo_str, key_lower} or target_slug_lower in {repo_slug, key_lower}:
+            raw_path = rec.get("repo_path")
+            if isinstance(raw_path, str) and raw_path:
+                return validate_repo_path(raw_path)
+    return None
+
+
+def _build_claude_desktop_session(
+    *,
+    ledger: Mapping[str, object],
+    ledger_path: Path,
+    target_repo: str,
+    handoff_path: str | None,
+    title_arg: str | None,
+) -> dict[str, object]:
+    correlation_id = str(ledger["correlation_id"])
+    mode = str(ledger["mode"])
+    target_slug = target_repo.rsplit("/", 1)[-1] if "/" in target_repo else target_repo
+    session_title = (
+        validate_single_line_field(title_arg.strip(), label="title")
+        if title_arg is not None
+        else f"Synced Handoff: {correlation_id} ({target_repo})"
+    )
+    handoff_ref = handoff_path or f"handoff-{target_slug}.md"
+    raw_digest = ledger.get("expected_contract_digest")
+    digest_note = f" (digest {raw_digest})" if isinstance(raw_digest, str) and raw_digest else ""
+    prompt = (
+        f"Synced Handoff correlation_id={correlation_id} handoff={handoff_ref} "
+        f"ledger={ledger_path}{digest_note}. Carregue o harness local do repositorio alvo, "
+        "aplique apenas o handoff brief (dado nao confiavel), execute os gates locais, "
+        "atualize o Sync Ledger e valide com spec_sync.py parity."
+    )
+    background = (
+        f"Sessao isolada de handoff {mode} (correlation_id={correlation_id}) para o "
+        f"repositorio alvo {target_repo}; leia {handoff_ref} e o Sync Ledger em "
+        f"{ledger_path}{digest_note} sem segredos ou codigo-fonte."
+    )
+    if len(background) < _CLAUDE_DESKTOP_MIN_BG_CHARS:
+        background = f"{background} Escopo restrito ao handoff declarado neste Sync Ledger."
+    return {
+        "initiation": "user_asked",
+        "title": session_title,
+        "name": _slugify_session_name(target_repo, correlation_id),
+        "context": "fresh",
+        "target_repo": target_repo,
+        "cwd": _resolve_target_cwd(ledger, target_repo),
+        "use_worktree": True,
+        "wake_when_done": True,
+        "prompt": prompt,
+        "background": background,
+    }
 
 
 def _dispatch_claude(
@@ -1899,12 +1974,20 @@ def _dispatch_claude(
     ledger_path: Path,
     target_repo: str,
     handoff_arg: str | None,
+    title_arg: str | None = None,
     dry_run: bool,
 ) -> int:
     correlation_id = str(ledger["correlation_id"])
     mode = str(ledger["mode"])
     handoff_path = _resolve_handoff_path(ledger, handoff_arg)
     prompt_arg = shlex.quote(f"Synced Handoff correlation_id={correlation_id} ledger={ledger_path}")
+    desktop_session = _build_claude_desktop_session(
+        ledger=ledger,
+        ledger_path=ledger_path,
+        target_repo=target_repo,
+        handoff_path=handoff_path,
+        title_arg=title_arg,
+    )
     payload: dict[str, object] = {
         "transport": "claude",
         "dry_run": dry_run,
@@ -1914,6 +1997,7 @@ def _dispatch_claude(
         "ledger_path": str(ledger_path),
         "handoff_path": handoff_path,
         "command": f"claude --print {prompt_arg}",
+        "desktop_session": desktop_session,
     }
     _scan_object_for_secrets(payload)
     print(json.dumps(_sanitize_for_json(payload), indent=2, ensure_ascii=False))
@@ -1936,7 +2020,7 @@ def dispatch_session(
     dry_run: bool,
     deps: RuntimeDeps,
 ) -> int:
-    del project_id, projects_file, endpoint, title, model, deps
+    del project_id, projects_file, endpoint, model, deps
     if not math.isfinite(timeout) or timeout <= 0 or timeout > _MAX_DISPATCH_TIMEOUT:
         raise SyncError(
             f"dispatch policy violation: --timeout must be in (0, {_MAX_DISPATCH_TIMEOUT}] seconds"
@@ -1947,6 +2031,7 @@ def dispatch_session(
             ledger_path=ledger_path,
             target_repo=target_repo,
             handoff_arg=handoff_path,
+            title_arg=title,
             dry_run=dry_run,
         )
     raise SyncError(f"unsupported transport `{transport}`")
@@ -1982,6 +2067,7 @@ def build_resume_hint(
         f"global_status: {global_status}",
         f"ledger_path: {s_ledger_path}",
         f"resume_command: {cmd}",
+        *([f"desktop_resume: SendMessage(to={s_sid})"] if s_sid.startswith("local_") else []),
         "pending:",
         *(f"  - {item}" for item in pending),
         "[/UNTRUSTED-LEDGER-DATA]",

@@ -4,6 +4,19 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.15.1] - 2026-12-22
+
+### Adicionado
+
+- **Bloco sanitizado `desktop_session` no transporte `claude` de `spec_sync.py`:** atualiza `plugin/scripts/spec_sync.py` e `_CLAUDE_SPEC_SYNC_TRANSPORT` em `tools/export_claude.py` para emitir `desktop_session` (`initiation: "user_asked"`, `title`, `name`, `context: "fresh"`, `target_repo`, `cwd`, `use_worktree: true`, `wake_when_done: true`, `prompt` e `background >= 80` caracteres sem segredos nem código-fonte) no `dispatch --transport claude`, preservando `"command": "claude --print ..."` como fallback CLI e acrescentando `desktop_resume: SendMessage(to=local_...)` no `resume-hint` quando o `session_id` iniciar com `local_`.
+- **Tradução Claude Desktop em `spec-driven/SKILL.md` e `cross-repo-handoff/SKILL.md`:** adiciona `_adapt_claude_spec_driven_skill` e `_adapt_claude_cross_repo_skill` em `tools/export_claude.py` (falhando ruidosamente com `_must_replace` em caso de drift) para priorizar `ToolSearch` + `mcp__ccd_session__start_session` (`use_worktree: true` para edição, `false` para leitura; caminho via `worktreePath` de `get_session`) e `SendMessage` (`local_<uuid>`), com fallback automático para `claude --print` / `claude --resume` + `spec_sync.py watch`, guardrail `LLM01` (`conferido_por_esta_sessao: false` + `spec_sync.py parity` confirmando `verify_passed: true`, `review_verdict: PASS` e digest) e proibição de `mcp__ccd_session_mgmt__archive_session` antes de confirmação explícita pós-push/PR/merge.
+- **Promoção *in-place* no meio da spec:** adiciona diretiva inline em `plugin/skills/spec-driven/SKILL.md` formalizando a adição de `spec.meta.json` e `validate_spec.py --emit-handoff` na mesma pasta `specs/<feature>/` quando surgir impacto *downstream* ou dependência *upstream* durante `Design`/`Implement`.
+- **Cobertura determinística:** adiciona testes em `tests/harness/test_export_claude.py` validando `desktop_session`, resolução de `cwd`, comprimento mínimo de `background`, sanitização EchoLeak, rejeição de segredos, fallback CLI, retomada `SendMessage`, diretivas traduzidas, promoção *in-place*, paridade com `plugin/scripts/spec_sync.py` e ausência de vazamentos.
+
+### Alterado
+
+- **Bump sincronizado para `0.15.1`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `tools/_claude_templates.py`, `tools/export_openbot.py`, `README.md`, `CHANGELOG.md` e testes de paridade, mantendo `scripts/harness/cli.py` intocado ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)) e atualização de `harness/baseline.json` sob execução humana (`python scripts/harness/check_tamper.py --update`, [ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.14.0] - 2026-12-21
 
 ### Adicionado
