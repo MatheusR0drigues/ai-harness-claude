@@ -99,22 +99,6 @@ RESERVED_AGENT_NAMES = frozenset({"self", "browser", "research", "deepagent", "r
 CLAUDE_AGENT_TOOLS: dict[str, frozenset[str]] = {
     "researcher": frozenset({"Read", "Grep", "Glob"}),
     "planner": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
-    "claude-architect": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
-    "databricks-architect": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
-    "github-architect": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
-    "azure-architect": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
-    "powerbi-architect": frozenset(
-        {
-            "Read",
-            "Grep",
-            "Glob",
-            "WebSearch",
-            "WebFetch",
-            "mcp__powerbi-modeling__connection_operations",
-            "mcp__powerbi-modeling__dax_query_operations",
-            "mcp__powerbi-modeling__model_operations",
-        }
-    ),
     "implementer": frozenset({"Read", "Grep", "Glob", "Edit", "MultiEdit", "Write", "Bash"}),
     "code-reviewer": frozenset({"Read", "Grep", "Glob", "Bash"}),
     "security-auditor": frozenset({"Read", "Grep", "Glob", "Bash"}),
@@ -128,11 +112,6 @@ READ_ONLY_AGENTS = frozenset(
     {
         "researcher",
         "planner",
-        "claude-architect",
-        "databricks-architect",
-        "github-architect",
-        "powerbi-architect",
-        "azure-architect",
     }
 )
 AUDITOR_AGENTS = frozenset({"code-reviewer", "security-auditor"})

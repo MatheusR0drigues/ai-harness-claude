@@ -1,6 +1,6 @@
 # Contribuindo para o `ai-harness`
 
-Obrigado pelo interesse em contribuir com o **ai-harness**! Este guia descreve o fluxo de desenvolvimento local, os padrões de qualidade, como estender packs em `harness/packs/` e como registrar decisões arquiteturais em `docs/adr/`.
+Obrigado pelo interesse em contribuir com o **ai-harness**! Este guia descreve o fluxo de desenvolvimento local, os padrões de qualidade, como estender o catálogo (`49 skills`, `5 subagentes` core — `researcher`, `planner`, `implementer`, `code-reviewer`, `security-auditor` — e `15` packs em `harness/packs/`) e como registrar decisões arquiteturais em `docs/adr/`.
 
 ## Pré-requisitos e Ambiente Local
 
@@ -53,9 +53,9 @@ Os packs opt-in vivem em `harness/packs/<nome>/` e seguem o esquema validado por
    agents = ["<agente-especialista>"]
    ```
    - `rules` declara regras com frontmatter válido (`trigger: glob`, `model_decision` ou `always_on`) e tamanho `< 24000` bytes.
-   - `skills` e `agents` são opcionais, devem usar identificadores `lowercase-hyphen` (`^[a-z0-9]+(?:-[a-z0-9]+)*$`) e apontar para itens existentes em `plugin/skills/` e `plugin/agents/`.
+   - `skills` e `agents` são opcionais, devem usar identificadores `lowercase-hyphen` (`^[a-z0-9]+(?:-[a-z0-9]+)*$`) e apontar para itens existentes em `plugin/skills/` e `plugin/agents/` (packs oficiais concentram conhecimento em skills e regras, mantendo os `5` subagentes core globais e especialistas sob demanda apenas localmente via `create-specialist`).
    - Gates opcionais do pack podem ser declarados em `[[gates]]` no mesmo `pack.toml` com scripts `stdlib-only` em `harness/packs/<nome>/scripts/`.
-2. Ao adicionar um novo pack oficial, registre o identificador em `SUPPORTED_PACKS` (e em `GLOBAL_AGENT_NAMES` caso adicione um novo especialista) em `scripts/harness/config.py`.
+2. Ao adicionar um novo pack oficial, registre o identificador em `SUPPORTED_PACKS` em `scripts/harness/config.py` (`GLOBAL_AGENT_NAMES` permanece restrito aos `5` subagentes core).
 3. Adicione cobertura em `tests/harness/` validando carga do `pack.toml`, projeção via `scripts/harness/init.py`, reconhecimento em `scripts/harness/check_structure.py` e diagnóstico em `scripts/harness/doctor.py`.
 
 ## Como Registrar ADRs (`docs/adr/`)

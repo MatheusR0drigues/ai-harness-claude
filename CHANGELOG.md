@@ -4,6 +4,24 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.17.0] - 2026-12-22
+
+### Adicionado
+
+- **Novas skills de constelação (`azure-terraform-waf` e `anthropic-claude-api`, [ADR-0060](docs/adr/0060-retire-global-specialist-agents.md)):** adiciona `plugin/skills/azure-terraform-waf/` (`SKILL.md` + `references/official-docs-and-releases.md` para Azure WAF/CAF, Managed Identities/OIDC, Key Vault, Private Endpoints, AVM-first `azurerm`/`azapi`, `terraform test` com `mock_provider` e Azure MCP) e `plugin/skills/anthropic-claude-api/` (`SKILL.md` + `references/official-docs-and-releases.md` para Messages API `/v1/messages`, Prompt Caching, Adaptive Thinking e Extended Thinking legado, Tool Use, Batches e retries `429`/`529`), elevando o catálogo para `49` skills (`24` `constellation`, `15` `standalone`).
+- **Novas regras de pack com ponteiros curtos explícitos:** cria `harness/packs/azure-cloud/rules/azure-cloud.md`, `harness/packs/github/rules/github.md`, `harness/packs/ai-engineering/rules/ai-engineering.md` e `harness/packs/data-contracts/rules/data-contracts.md` (`< 24000` bytes) para acionar o carregamento das respectivas skills de domínio no ponto de uso.
+
+### Alterado
+
+- **Migração com zero perda técnica para skills e regras de packs:** consolida todo o conhecimento exclusivo de Databricks, Power BI PBIP/Modo Estático (`ASI03`/`MCP09`) e GitHub Actions FinOps 2026 em `medallion-lakeflow`, `spark-delta-optimization`, `dataops-ci-cd`, `powerbi-pbip-tmdl` e `pipeline-ci-cd` com subpastas `references/` e gatilhos positivos/negativos em `description`; atualiza as regras `bi-pbip.md` (globs expandidos para `**/page.json`, `**/visual.json` e `**/bookmarks.json`), `data-engineering.md` e `chatbot-agents.md` com ponteiros curtos para suas skills.
+- **Subagentes globais restritos aos `5` core e `create-specialist` local:** define `GLOBAL_AGENT_NAMES = CORE_AGENT_NAMES` em `scripts/harness/config.py`, libera nomes `*-architect` em `.claude/agents/` sem colisão, reorienta `create-specialist` exclusivamente para `.claude/agents/<dominio>-architect.md` (com `4` critérios de triagem e exemplar anônimo em `resources/specialist-example.md`) e atualiza documentação, templates e exportadores Claude Code e OpenBot para `49` skills e `5` subagentes.
+- **Guia de migração do catálogo (`[agents].allow_override`):** projetos que declaravam qualquer um dos `5` agentes aposentados em `[agents].allow_override` no `harness.toml` passam a receber `ConfigError` até removerem as entradas obsoletas; especialistas locais em `.claude/agents/` passam a operar sem precisar de `allow_override`.
+- **Bump sincronizado para `0.17.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `scripts/harness/doctor.py` (`KIT_VERSION`) e `CHANGELOG.md`, mantendo `scripts/harness/cli.py` ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)) e `harness/baseline.json` (refresh humano via `check_tamper.py --update`, [ADR-0014](docs/adr/0014-tamper-detection-baseline.md)) preservados.
+
+### Removido
+
+- **Aposentadoria dos `5` subagentes especialistas globais:** remove `azure-architect`, `claude-architect`, `databricks-architect`, `github-architect` e `powerbi-architect` de `plugin/agents/`, de `GLOBAL_AGENT_NAMES` e da chave `agents` dos manifestos `pack.toml` (`azure-cloud`, `ai-engineering`, `data-engineering`, `bi-pbip`, `github`).
+
 ## [0.16.0] - 2026-12-22
 
 ### Adicionado

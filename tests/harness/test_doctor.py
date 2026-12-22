@@ -299,18 +299,18 @@ def test_local_agents_check_pass_and_fail(tmp_path: Path) -> None:
 
     agents_dir = tmp_path / ".claude" / "agents"
     agents_dir.mkdir(parents=True)
-    (agents_dir / "claude-architect.md").write_text(
-        "---\nname: claude-architect\n---\n", encoding="utf-8"
+    (agents_dir / "custom-researcher.md").write_text(
+        "---\nname: researcher\n---\n", encoding="utf-8"
     )
 
     failing = doctor.check_local_agents(tmp_path)
     assert failing.ok is False
     assert failing.name == "local-agents"
-    assert "claude-architect" in failing.detail
+    assert "researcher" in failing.detail
     assert "allow_override" in failing.hint
 
     (tmp_path / "harness.toml").write_text(
-        '[agents]\nallow_override = ["claude-architect"]\n', encoding="utf-8"
+        '[agents]\nallow_override = ["researcher"]\n', encoding="utf-8"
     )
     overridden = doctor.check_local_agents(tmp_path)
     assert overridden.ok is True
@@ -370,15 +370,15 @@ def test_doctor_validates_core_bundle_and_pack_items_standalone(
     write_pack(
         repo,
         "data-engineering",
-        'skills = ["medallion-lakeflow"]\nagents = ["databricks-architect"]\n',
+        'skills = ["medallion-lakeflow"]\nagents = ["custom-specialist"]\n',
     )
     skill_file = repo / ".claude" / "skills" / "medallion-lakeflow" / "SKILL.md"
     skill_file.parent.mkdir(parents=True, exist_ok=True)
     skill_file.write_text(
         f"---\nname: medallion-lakeflow\ndescription: {'d' * 40}\n---\n", encoding="utf-8"
     )
-    agent_file = repo / ".claude" / "agents" / "databricks-architect.md"
-    agent_file.write_text("---\nname: databricks-architect\n---\n", encoding="utf-8")
+    agent_file = repo / ".claude" / "agents" / "custom-specialist.md"
+    agent_file.write_text("---\nname: custom-specialist\n---\n", encoding="utf-8")
 
     core_ok = doctor.check_core_bundle(repo)
     assert core_ok.name == "core-bundle"
@@ -411,7 +411,7 @@ def test_doctor_validates_core_bundle_and_pack_items_standalone(
     pack_fail = by_name(doctor.check_packs(repo, ("data-engineering",)))["pack:data-engineering"]
     assert pack_fail.ok is False
     assert "medallion-lakeflow" in pack_fail.detail
-    assert "databricks-architect" in pack_fail.detail
+    assert "custom-specialist" in pack_fail.detail
 
 
 def test_doctor_reports_version_0_6_0_and_exits_zero(
@@ -421,9 +421,9 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.16.0"
+    assert doctor.KIT_VERSION == "0.17.0"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.16.0 (standalone)"
+        "kit-version", True, "ai-harness 0.17.0 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -434,8 +434,8 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.16.0" in out
-    assert "[PASS] kit-version: ai-harness 0.16.0 (standalone)" in out
+    assert "0.17.0" in out
+    assert "[PASS] kit-version: ai-harness 0.17.0 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
 

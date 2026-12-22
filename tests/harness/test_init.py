@@ -572,7 +572,6 @@ def test_init_force_overwrites_kit_owned_and_keeps_project_owned(tmp_path: Path)
         ".claude/agents/researcher.md",
         ".claude/skills/spec-driven/SKILL.md",
         ".claude/skills/powerbi-pbip-tmdl/SKILL.md",
-        ".claude/agents/powerbi-architect.md",
     )
     for rel in kit_owned_paths:
         (target / rel).write_text("# local override\n", encoding="utf-8")
@@ -600,9 +599,6 @@ def test_init_force_overwrites_kit_owned_and_keeps_project_owned(tmp_path: Path)
         ".claude/skills/powerbi-pbip-tmdl/SKILL.md": (
             SOURCE / "plugin" / "skills" / "powerbi-pbip-tmdl" / "SKILL.md"
         ),
-        ".claude/agents/powerbi-architect.md": (
-            SOURCE / "plugin" / "agents" / "powerbi-architect.md"
-        ),
     }
     for rel, src_path in expected_sources.items():
         assert (target / rel).read_bytes() == src_path.read_bytes()
@@ -617,12 +613,12 @@ def test_init_force_overwrites_kit_owned_and_keeps_project_owned(tmp_path: Path)
         (
             ("bi-pbip", "web-ui"),
             "dataviz-accessibility-darkmode",
-            ("powerbi-architect.md",),
+            (),
         ),
         (
             ("ai-engineering", "chatbot-agents"),
             "mcp-governance",
-            ("claude-architect.md",),
+            (),
         ),
     ],
     ids=["bi-pbip+web-ui", "ai-engineering+chatbot-agents"],
@@ -645,10 +641,10 @@ def test_init_deduplicates_shared_pack_skills(
     assert (target / shared_path).read_bytes() == (
         SOURCE / "plugin" / "skills" / shared_skill / "SKILL.md"
     ).read_bytes()
-    for agent_name in expected_agents:
-        assert (target / ".claude" / "agents" / agent_name).read_bytes() == (
-            SOURCE / "plugin" / "agents" / agent_name
-        ).read_bytes()
+    assert expected_agents == ()
+    assert {p.name for p in (target / ".claude" / "agents").iterdir() if p.is_file()} == (
+        CORE_AGENT_FILES
+    )
 
 
 def test_init_rejects_symlink_escape_in_plugin_bundle(
