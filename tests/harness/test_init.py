@@ -87,6 +87,8 @@ def test_init_projects_exactly_the_kit_and_no_repository_history(tmp_path: Path)
         ".claude/settings.json",
         *PROJECT_OWNED,
     }
+    if (SOURCE / "harness" / "mcp-catalog.toml").is_file():
+        expected.add(".harness/mcp-catalog.toml")
     expected |= {f".claude/rules/core/{name}" for name in CORE_RULE_FILES}
     expected |= {f".claude/agents/{name}" for name in CORE_AGENT_FILES}
     expected |= {

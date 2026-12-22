@@ -4,6 +4,19 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.19.0] - 2026-12-22
+
+### Adicionado
+
+- **Catálogo MCP declarativo, recomendação opt-in e auditoria passiva ([ADR-0062](docs/adr/0062-mcp-catalog-and-spec-board.md)):** adiciona `harness/mcp-catalog.toml` (`schema_version = 1`, 11 servidores curados *First-Party First* com fallback `context7`), `scripts/harness/mcp_catalog.py` (`stdlib-only`, compatível com `Layout` `.harness/` e `harness/`), validação de `recommended_mcps` em `config.py` e 10 packs, projeção de `.harness/mcp-catalog.toml` + allowlist de migração legada em `init.py`, saída `recommended_mcps` + `trifecta_audit` em `cli.py init --recommend --json` sem escrita de configurações MCP (`MCP09`), gate estático `check_mcp_catalog` em `check_structure.py` e auditoria passiva offline (`--include-user-mcp`, `MCP01`/`MCP02`/`MCP04`/`MCP09`/`MCP10`/schema) em `doctor.py`.
+- **Contrato JSON `spec-state.v1` com suporte cross-repo e nós humanos em `validate_spec.py --json`:** estende `scripts/harness/validate_spec.py` e `plugin/scripts/validate_spec.py` (byte-idênticos, `stdlib-only`) emitindo estado estruturado das specs (`phase`, `gates[1..4]` de dupla trava, `requirements`, `decisions`, `threats`, `tasks` com `executor` e `[-]`/`[x]`/`[ ]`, `waitingHuman`, `riskTier` delegado ao `evaluate_risk_tier` canônico *fail-closed* `P1..P5`, `crossRepo` com `spec.meta.json`/`.spec-lock.json`/`handoff-*.md`, `progress` com `handoffOrigin`/`peerSpec` e `sync` offline), preservando 100% da saída textual e subcomandos sem `--json`.
+- **Pacote companheiro isolado `packages/spec-board-mcp/` com UI `v0.4.0`:** servidor MCP `stdio` somente leitura (`open_spec_board` com entrypoints `aux_pane`/`global` e `get_spec_snapshot` `visibility: ["app"]`) servindo `ui://spec-board/app.html` single-file (`< 10 MiB`, CSP `default-src 'none'`, Zod `jitless: true`, DOM seguro via `createElement`/`createElementNS` sem `innerHTML`/`eval`, design system Carbon Neutro Dark/Light + Okabe-Ito WCAG 2.2 AA, 22 ícones Duotone Linear, DAG SVG interativo `swimlanes`/`compact` com diferenciação de nós humanos, 4 abas + atalhos `1`–`4`, dupla trava em `sendMessage`, auto-poll `2000ms` por `snapshotSignature` e estados `WAITING_HUMAN`/`riskTier`/`crossRepo`/`sync`), validado pelo gate `spec-board-mcp` em `harness.toml`.
+
+### Alterado
+
+- **Skills, subagentes e paridade nos exportadores:** atualiza `mcp-governance`, `harness-setup`, `spec-driven/SKILL.md` (uso estritamente opcional de `open_spec_board`), `spec-driven/resources/progress.md` (`Handoff Origem`, `Spec Par` e dupla trava em `## Gates`) e `plugin/agents/implementer.md` (marcação `[-]` ao iniciar tarefa), mantendo `scripts/harness/cli.py` intocado ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)), `49` skills / `5` subagentes globais, âncora canônica OpenBot em `doctor.py` e exclusão de `packages/` em `tools/export_claude.py` e `tools/export_openbot.py`.
+- **Bump sincronizado para `0.19.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py`, `scripts/harness/doctor.py` (`KIT_VERSION`) e `CHANGELOG.md`, com atualização humana de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.18.0] - 2026-12-22
 
 ### Adicionado
