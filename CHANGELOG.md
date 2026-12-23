@@ -4,6 +4,19 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.19.2] - 2026-12-23
+
+### Corrigido
+
+- **`spec-board-mcp` — resolução de workspace e diagnóstico de kit legado:** `packages/spec-board-mcp/src/server.ts` resolve a raiz do workspace na precedência `--workspace` → `SPEC_BOARD_WORKSPACE` → `CLAUDE_PROJECT_DIR` → `process.cwd()` (ignorando valores apenas com espaços), exibe `Workspace: <raiz>` no resumo textual, no cabeçalho do painel (`data-testid="workspace-root"`, via `textContent`) e em todos os erros (inclusive propagando `isError: true` no painel); `packages/spec-board-mcp/src/validate.ts` detecta kits legados sem suporte a `--json` (incluindo `SPEC USAGE ERROR: expected \`--all\` or one spec folder`) e retorna `VALIDATOR_UNSUPPORTED` com raiz, script encontrado e orientação para atualizar o kit, executando a detecção apenas após falha de parse de `spec-state.v1` com amostra truncada (anti-falso-positivo e anti-ReDoS).
+- **`spec-board-mcp` — isolamento de ambiente e confinamento em escopo `user`:** `resolveValidatorScript` verifica `lstat`/`realpath` dentro da raiz do workspace, `resolvePythonBinary` utiliza apenas o Python do sistema (sem executar `.venv` do repositório aberto) e `execFile` recebe uma allowlist mínima de variáveis de ambiente (`PATH`, `SYSTEMROOT`/`COMSPEC`/`PATHEXT`, `HOME`/`USERPROFILE`, `TMP`/`TEMP`/`TMPDIR`, `AI_HARNESS_SYNC_DIR`, `PYTHONUTF8`, `PYTHONIOENCODING`).
+- **Mensagem de bloqueio em `privileged_config` ([ADR-0064](docs/adr/0064-privileged-guard-access-message.md)):** `scripts/harness/guards.py` mantém o bloqueio de Python inline com `extra_args` em arquivos privilegiados (como `.mcp.json`) e ajusta a mensagem de `shell modification targeting privileged` para `shell access/modification targeting privileged`.
+
+### Alterado
+
+- **Catálogo MCP e documentação de consumidor:** `harness/mcp-catalog.toml`, `packages/spec-board-mcp/README.md` e `plugin/skills/mcp-governance/SKILL.md` passam a recomendar `spec-board-mcp` em escopo `user` com caminho absoluto de `server.mjs`, sem `--workspace` e com modelo explícito de *Workspace Trust*.
+- **Bump sincronizado para `0.19.2`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py` e `CHANGELOG.md`, mantendo `scripts/harness/cli.py` intocado ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)) e com atualização humana de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.19.1] - 2026-12-22
 
 ### Corrigido
