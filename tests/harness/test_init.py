@@ -555,13 +555,15 @@ def test_init_projects_exact_core_bundle(tmp_path: Path) -> None:
     assert {p.name for p in skills_dir.iterdir() if p.is_dir()} == CORE_SKILL_DIRS
 
     for rule in CORE_RULE_FILES:
-        assert (rules_dir / "core" / rule).read_bytes() == (
-            SOURCE / "plugin" / "rules" / rule
-        ).read_bytes()
+        assert (rules_dir / "core" / rule).read_bytes() == init._rewrite_consumer_markdown(  # pyright: ignore[reportPrivateUsage]
+            (SOURCE / "plugin" / "rules" / rule).read_bytes(),
+            f".claude/rules/core/{rule}",
+        )
     for agent_file in CORE_AGENT_FILES:
-        assert (agents_dir / agent_file).read_bytes() == (
-            SOURCE / "plugin" / "agents" / agent_file
-        ).read_bytes()
+        assert (agents_dir / agent_file).read_bytes() == init._rewrite_consumer_markdown(  # pyright: ignore[reportPrivateUsage]
+            (SOURCE / "plugin" / "agents" / agent_file).read_bytes(),
+            f".claude/agents/{agent_file}",
+        )
     for skill in CORE_SKILL_DIRS:
         expected_files = {
             p.relative_to(SOURCE / "plugin" / "skills" / skill).as_posix()
@@ -575,9 +577,14 @@ def test_init_projects_exact_core_bundle(tmp_path: Path) -> None:
         }
         assert actual_files == expected_files
         for rel in expected_files:
-            assert (skills_dir / skill / rel).read_bytes() == (
-                SOURCE / "plugin" / "skills" / skill / rel
-            ).read_bytes()
+            raw = (SOURCE / "plugin" / "skills" / skill / rel).read_bytes()
+            dest = f".claude/skills/{skill}/{rel}"
+            expected = (
+                init._rewrite_consumer_markdown(raw, dest)  # pyright: ignore[reportPrivateUsage]
+                if rel.endswith(".md")
+                else raw
+            )
+            assert (skills_dir / skill / rel).read_bytes() == expected
 
 
 def test_init_preserves_adr0016_layers(tmp_path: Path) -> None:
@@ -663,7 +670,9 @@ def test_init_force_overwrites_kit_owned_and_keeps_project_owned(tmp_path: Path)
         ),
     }
     for rel, src_path in expected_sources.items():
-        assert (target / rel).read_bytes() == src_path.read_bytes()
+        assert (target / rel).read_bytes() == init._rewrite_consumer_markdown(  # pyright: ignore[reportPrivateUsage]
+            src_path.read_bytes(), rel
+        )
 
     for rel, content in project_edits.items():
         assert (target / rel).read_text(encoding="utf-8") == content
@@ -700,9 +709,10 @@ def test_init_deduplicates_shared_pack_skills(
     assert paths.count(shared_path) == 1
 
     assert run_init(target, "--packs", ",".join(packs)) == 0
-    assert (target / shared_path).read_bytes() == (
-        SOURCE / "plugin" / "skills" / shared_skill / "SKILL.md"
-    ).read_bytes()
+    assert (target / shared_path).read_bytes() == init._rewrite_consumer_markdown(  # pyright: ignore[reportPrivateUsage]
+        (SOURCE / "plugin" / "skills" / shared_skill / "SKILL.md").read_bytes(),
+        shared_path,
+    )
     assert expected_agents == ()
     assert {p.name for p in (target / ".claude" / "agents").iterdir() if p.is_file()} == (
         CORE_AGENT_FILES
@@ -899,9 +909,9 @@ def test_init_upgrade_preserves_existing_harness_toml_selection_when_flags_omitt
     assert (target / ".harness" / "packs" / "python" / "pack.toml").is_file()
     for skill in ("repo-map", "pr-impact-analysis", "verify-app"):
         assert (target / ".claude" / "skills" / skill / "SKILL.md").is_file()
-    assert (
-        verify_skill.read_bytes()
-        == (SOURCE / "plugin" / "skills" / "verify-app" / "SKILL.md").read_bytes()
+    assert verify_skill.read_bytes() == init._rewrite_consumer_markdown(  # pyright: ignore[reportPrivateUsage]
+        (SOURCE / "plugin" / "skills" / "verify-app" / "SKILL.md").read_bytes(),
+        ".claude/skills/verify-app/SKILL.md",
     )
     cfg = config.load(target / ".harness" / "config.toml")
     assert cfg.profile == 2
@@ -1334,3 +1344,350 @@ def test_init_antigravity_dotdir_tree_structure(tmp_path: Path) -> None:
     assert (target / ".harness" / "baseline.json").is_file()
     assert (target / ".harness" / "runtime" / "cli.py").is_file()
     assert check_structure.check_all(target) == []
+
+
+def test_init_rewrites_installed_markdown_paths_preserving_cli_init_and_legacy_docs(
+    tmp_path: Path,
+) -> None:
+    target = make_target(tmp_path)
+
+    rc = init.main(
+        [
+            "--target",
+            str(target),
+            "--profile",
+            "2",
+            "--packs",
+            "python,api-contracts,ai-engineering,research-guard,github,terraform",
+        ],
+        source=SOURCE,
+        cwd=target,
+    )
+    assert rc == 0
+
+    ai_security = (target / ".claude" / "rules" / "core" / "ai-security.md").read_text(
+        encoding="utf-8"
+    )
+    assert ".harness/core.toml" in ai_security
+    assert ".harness/baseline.json" in ai_security
+    assert ".harness/config.toml" in ai_security
+    assert not re.search(r"(?<![.\w/:])harness/core\.toml\b", ai_security)
+    assert not re.search(r"(?<![.\w/:])harness/baseline\.json\b", ai_security)
+    assert not re.search(r"(?<![.\w/:])harness\.toml\b", ai_security)
+
+    for pack_rule in ("api-contracts.md", "github.md", "terraform.md"):
+        rule_text = (target / ".claude" / "rules" / "packs" / pack_rule).read_text(encoding="utf-8")
+        assert ".harness/packs/" in rule_text
+        assert not re.search(r"(?<![.\w/:])harness/packs/", rule_text)
+    terraform_text = (target / ".claude" / "rules" / "packs" / "terraform.md").read_text(
+        encoding="utf-8"
+    )
+    assert ".harness/config.toml" in terraform_text
+    assert not re.search(r"(?<![.\w/:])harness\.toml\b", terraform_text)
+
+    auditor = (target / ".claude" / "agents" / "security-auditor.md").read_text(encoding="utf-8")
+    assert ".harness/runtime/check_secrets.py" in auditor
+    assert ".harness/baseline.json" in auditor
+    assert not re.search(r"(?<![.\w/:])scripts/harness/", auditor)
+    assert not re.search(r"(?<![.\w/:])harness/baseline\.json\b", auditor)
+
+    mcp_skill = (target / ".claude" / "skills" / "mcp-governance" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert ".harness/mcp-catalog.toml" in mcp_skill
+    assert not re.search(r"(?<![.\w/:])harness/mcp-catalog\.toml\b", mcp_skill)
+
+    setup_files = dict(init.extra_skill_files(SOURCE, ("harness-setup",)))
+    adocao = setup_files[".claude/skills/harness-setup/resources/adocao.md"].decode("utf-8")
+    i03_line = next(line for line in adocao.splitlines() if line.startswith("| I-03 |"))
+    i06_line = next(line for line in adocao.splitlines() if line.startswith("| I-06 |"))
+    i10_line = next(line for line in adocao.splitlines() if line.startswith("| I-10 |"))
+    assert "harness/core.toml" in i03_line
+    assert ".harness/core.toml" not in i03_line
+    assert "<ai-harness>/scripts/harness/validate_spec.py" in i06_line
+    assert "scripts/harness/" in i10_line
+    assert ".harness/runtime/" not in i10_line
+    assert "`.harness/config.toml` (`harness.toml` em legado)" in adocao
+    assert "(e um `harness.toml` legado é migrado byte a byte para `.harness/config.toml`)" in (
+        adocao
+    )
+    assert "Se o `harness.toml` do Alvo ainda declarar" in adocao
+
+    setup_skill = setup_files[".claude/skills/harness-setup/SKILL.md"].decode("utf-8")
+    assert "<ai-harness>/scripts/harness/cli.py init" in setup_skill
+    assert "(ou `harness.toml` legado, migrado automaticamente para `.harness/config.toml`)" in (
+        setup_skill
+    )
+
+    sample = (
+        b"Run `python scripts/harness/cli.py init --force` once.\r\n"
+        b"Run `python scripts/harness/cli.py verify` in CI.\r\n"
+        b"Keep origin/main:harness/core.toml ../scripts/harness/x.py "
+        b"<ai-harness>/scripts/harness/cli.py .harness/runtime/verify.py "
+        b".harness/packs/python/pack.toml unchanged.\r\n"
+        b"Paths: harness/pbip-sanity-baseline.json harness/catalog.toml "
+        b"harness/mcp-catalog.toml harness/baseline.json harness/core.toml "
+        b"harness/packs/python/pack.toml harness.toml\r\n"
+    )
+    rewrite_md = init._rewrite_consumer_markdown  # pyright: ignore[reportPrivateUsage]
+    rewritten = rewrite_md(sample, ".claude/rules/sample.md")
+    decoded = rewritten.decode("utf-8")
+    assert "python scripts/harness/cli.py init --force" in decoded
+    assert "python .harness/runtime/cli.py verify" in decoded
+    assert "origin/main:harness/core.toml" in decoded
+    assert "../scripts/harness/x.py" in decoded
+    assert "<ai-harness>/scripts/harness/cli.py" in decoded
+    assert ".harness/runtime/verify.py" in decoded
+    assert ".harness/packs/python/pack.toml" in decoded
+    assert ".harness/pbip-sanity-baseline.json" in decoded
+    assert ".harness/catalog.toml" in decoded
+    assert ".harness/mcp-catalog.toml" in decoded
+    assert ".harness/baseline.json" in decoded
+    assert ".harness/core.toml" in decoded
+    assert "harness.toml" not in decoded.replace(".harness/config.toml", "")
+    assert ".harness/config.toml" in decoded
+    assert "\r\n" in decoded
+    assert rewrite_md(rewritten, ".claude/rules/sample.md") == rewritten
+
+    with pytest.raises(init.InitError):
+        rewrite_md(b"\xff\xfeinvalid", ".claude/rules/bad.md")
+
+
+def test_init_migrates_pbip_sanity_baseline_atomically_and_guards_existing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    legacy_bytes = (
+        b'{\r\n  "version": 1,\r\n  "entries": [\r\n'
+        b'    {"path": "M.tmdl", "measure": "Pct", "rule": "dax-divide"}\r\n'
+        b"  ]\r\n}\r\n"
+    )
+
+    # 1) Legacy layout with harness/pbip-sanity-baseline.json (without --packs bi-pbip):
+    #    --dry-run writes nothing; --force migrates bytes and removes legacy & empty harness/.
+    target_mig = make_target(tmp_path, "migrate")
+    _seed_legacy_consumer(target_mig)
+    (target_mig / "harness" / "pbip-sanity-baseline.json").write_bytes(legacy_bytes)
+    before_dry = snapshot(target_mig)
+    capsys.readouterr()
+
+    assert run_init(target_mig, "--force", "--dry-run") == 0
+    dry_out = capsys.readouterr().out
+    assert "migrate: .harness/pbip-sanity-baseline.json" in dry_out
+    assert "remove: harness/pbip-sanity-baseline.json" in dry_out
+    assert snapshot(target_mig) == before_dry
+
+    assert run_init(target_mig, "--force") == 0
+    mig_out = capsys.readouterr().out
+    assert "migrate: .harness/pbip-sanity-baseline.json" in mig_out
+    assert "remove: harness/pbip-sanity-baseline.json" in mig_out
+    assert (target_mig / ".harness" / "pbip-sanity-baseline.json").read_bytes() == legacy_bytes
+    assert not (target_mig / "harness" / "pbip-sanity-baseline.json").exists()
+    assert not (target_mig / "harness").exists()
+
+    # 2) Both exist with identical bytes: keep destination, remove only legacy without warning.
+    target_same = make_target(tmp_path, "identical")
+    _seed_legacy_consumer(target_same)
+    (target_same / ".harness").mkdir()
+    (target_same / "harness" / "pbip-sanity-baseline.json").write_bytes(legacy_bytes)
+    (target_same / ".harness" / "pbip-sanity-baseline.json").write_bytes(legacy_bytes)
+    capsys.readouterr()
+
+    assert run_init(target_same, "--force") == 0
+    same_out = capsys.readouterr().out
+    assert "remove: harness/pbip-sanity-baseline.json" in same_out
+    assert "WARNING:" not in same_out
+    assert (target_same / ".harness" / "pbip-sanity-baseline.json").read_bytes() == legacy_bytes
+    assert not (target_same / "harness" / "pbip-sanity-baseline.json").exists()
+
+    # 3) Both exist with divergent bytes (even with --force): keep both unchanged and emit WARNING:.
+    target_div = make_target(tmp_path, "divergent")
+    _seed_legacy_consumer(target_div)
+    (target_div / ".harness").mkdir()
+    legacy_div = (
+        b'{"version": 1, "entries": ['
+        b'{"path": "A.tmdl", "measure": "OldHidden", "rule": "dax-divide"}]}\n'
+    )
+    dotdir_div = (
+        b'{"version": 1, "entries": ['
+        b'{"path": "B.tmdl", "measure": "NewHidden", "rule": "dax-iferror"}]}\n'
+    )
+    (target_div / "harness" / "pbip-sanity-baseline.json").write_bytes(legacy_div)
+    (target_div / ".harness" / "pbip-sanity-baseline.json").write_bytes(dotdir_div)
+    capsys.readouterr()
+
+    assert run_init(target_div, "--force") == 0
+    div_out = capsys.readouterr().out
+    warning_lines = [
+        line
+        for line in div_out.splitlines()
+        if line.startswith("WARNING:") and "pbip-sanity-baseline.json" in line
+    ]
+    assert warning_lines
+    assert "OldHidden" not in div_out
+    assert "NewHidden" not in div_out
+    assert (target_div / "harness" / "pbip-sanity-baseline.json").read_bytes() == legacy_div
+    assert (target_div / ".harness" / "pbip-sanity-baseline.json").read_bytes() == dotdir_div
+
+    # 4) apply() guard: refuse removing legacy baseline if target baseline does not exist on disk.
+    target_guard = make_target(tmp_path, "apply_guard")
+    (target_guard / "harness").mkdir()
+    (target_guard / "harness" / "pbip-sanity-baseline.json").write_bytes(legacy_bytes)
+    with pytest.raises(init.InitError, match="pbip-sanity-baseline.json"):
+        init.apply(target_guard, [init.Action("harness/pbip-sanity-baseline.json", "remove", b"")])
+    assert (target_guard / "harness" / "pbip-sanity-baseline.json").read_bytes() == legacy_bytes
+
+    # 5) Symlink guard on legacy or target baseline fails with InitError without mutation.
+    orig_is_symlink = Path.is_symlink
+
+    target_sym_legacy = make_target(tmp_path, "sym_legacy")
+    (target_sym_legacy / "harness").mkdir()
+    sym_legacy_path = target_sym_legacy / "harness" / "pbip-sanity-baseline.json"
+    sym_legacy_path.write_bytes(legacy_bytes)
+
+    def _fake_is_symlink_legacy(self: Path) -> bool:
+        return True if self == sym_legacy_path else orig_is_symlink(self)
+
+    monkeypatch.setattr(Path, "is_symlink", _fake_is_symlink_legacy)
+    before_sym_legacy = snapshot(target_sym_legacy)
+    with pytest.raises(init.InitError, match="symlink"):
+        init.plan(SOURCE, init.Options(target=target_sym_legacy, force=True))
+    assert snapshot(target_sym_legacy) == before_sym_legacy
+
+    target_sym_dotdir = make_target(tmp_path, "sym_dotdir")
+    (target_sym_dotdir / "harness").mkdir()
+    (target_sym_dotdir / "harness" / "pbip-sanity-baseline.json").write_bytes(legacy_bytes)
+    (target_sym_dotdir / ".harness").mkdir()
+    sym_dotdir_path = target_sym_dotdir / ".harness" / "pbip-sanity-baseline.json"
+    sym_dotdir_path.write_bytes(legacy_bytes)
+
+    def _fake_is_symlink_dotdir(self: Path) -> bool:
+        return True if self == sym_dotdir_path else orig_is_symlink(self)
+
+    monkeypatch.setattr(Path, "is_symlink", _fake_is_symlink_dotdir)
+    before_sym_dotdir = snapshot(target_sym_dotdir)
+    with pytest.raises(init.InitError, match="symlink"):
+        init.plan(SOURCE, init.Options(target=target_sym_dotdir, force=True))
+    assert snapshot(target_sym_dotdir) == before_sym_dotdir
+
+
+def _find_legacy_consumer_md_violations(
+    rel_path: str, text: str, *, allow_claude: bool = False
+) -> list[str]:
+    violations: list[str] = []
+    if "..harness/" in text:
+        violations.append(f"{rel_path}: contains '..harness/'")
+    if ".harness/.harness/" in text:
+        violations.append(f"{rel_path}: contains '.harness/.harness/'")
+    if allow_claude:
+        if ".claude/rules/project/project/" in text:
+            violations.append(f"{rel_path}: contains '.claude/rules/project/project/'")
+        if ".claude/rules/core/core/" in text:
+            violations.append(f"{rel_path}: contains '.claude/rules/core/core/'")
+
+    is_adocao = rel_path.endswith("/harness-setup/resources/adocao.md")
+    patterns = (
+        ("scripts/harness/", re.compile(r"(?<![.\w/:])scripts/harness/(?!cli\.py\s+init\b)")),
+        ("harness/packs/", re.compile(r"(?<![.\w/:])harness/packs/")),
+        ("harness/core.toml", re.compile(r"(?<![.\w/:])harness/core\.toml\b")),
+        ("harness/baseline.json", re.compile(r"(?<![.\w/:])harness/baseline\.json\b")),
+        ("harness/catalog.toml", re.compile(r"(?<![.\w/:])harness/catalog\.toml\b")),
+        ("harness/mcp-catalog.toml", re.compile(r"(?<![.\w/:])harness/mcp-catalog\.toml\b")),
+        (
+            "harness/pbip-sanity-baseline.json",
+            re.compile(r"(?<![.\w/:])harness/pbip-sanity-baseline\.json\b"),
+        ),
+        ("harness.toml", re.compile(r"(?<![.\w/:])harness\.toml\b")),
+    )
+    for idx, line in enumerate(text.splitlines(), start=1):
+        lowered = line.lower()
+        for label, pattern in patterns:
+            if pattern.search(line) is None:
+                continue
+            if is_adocao and label == "harness/core.toml" and line.startswith("| I-03 |"):
+                continue
+            if is_adocao and label == "scripts/harness/" and line.startswith("| I-10 |"):
+                continue
+            if label == "harness.toml" and (
+                ".harness/config.toml" in line
+                or (
+                    is_adocao
+                    and (
+                        line.startswith(("| I-03 |", "| I-10 |"))
+                        or "legado" in lowered
+                        or "ainda declarar" in lowered
+                    )
+                )
+            ):
+                continue
+            violations.append(f"{rel_path}:{idx}: legacy `{label}` in {line.strip()}")
+    return violations
+
+
+def test_init_all_packs_and_skills_no_legacy_refs_and_idempotent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Req 4.4 (K-01): install all 15 packs and all non-meta skills, verify no leaks, init x2."""
+    all_packs = sorted(config.SUPPORTED_PACKS)
+    assert len(all_packs) == 15
+    cat = config.load_catalog(SOURCE)
+    non_meta_skills = sorted(name for name, spec in cat.skills.items() if spec.regime != "meta")
+    assert len(non_meta_skills) >= 40
+
+    target = make_target(tmp_path, "all-packs-skills")
+    assert (
+        run_init(
+            target,
+            "--profile",
+            "3",
+            "--packs",
+            ",".join(all_packs),
+            "--skills",
+            ",".join(non_meta_skills),
+        )
+        == 0
+    )
+
+    installed_mds = {
+        p.relative_to(target).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted((target / ".claude").rglob("*.md"))
+        if p.is_file()
+    }
+    setup_mds = {
+        rel: raw.decode("utf-8")
+        for rel, raw in init.extra_skill_files(SOURCE, ("harness-setup",))
+        if rel.endswith(".md")
+    }
+    assert ".claude/skills/harness-setup/SKILL.md" in setup_mds
+
+    violations = [
+        v
+        for rel, text in sorted({**installed_mds, **setup_mds}.items())
+        for v in _find_legacy_consumer_md_violations(rel, text)
+    ]
+    assert violations == []
+    assert check_structure.check_references(target) == []
+
+    capsys.readouterr()
+    assert (
+        run_init(
+            target,
+            "--profile",
+            "3",
+            "--packs",
+            ",".join(all_packs),
+            "--skills",
+            ",".join(non_meta_skills),
+        )
+        == 0
+    )
+    second_out = capsys.readouterr().out
+    summary = next(line for line in second_out.splitlines() if line.startswith("Summary:"))
+    for zero_bucket in (
+        "0 create",
+        "0 overwrite",
+        "0 conflict",
+        "0 merge",
+        "0 migrate",
+        "0 remove",
+    ):
+        assert zero_bucket in summary, second_out

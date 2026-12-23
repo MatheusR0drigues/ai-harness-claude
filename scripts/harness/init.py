@@ -65,6 +65,8 @@ TARGET_CONFIG = TARGET_LAYOUT.config_rel.as_posix()
 TARGET_BASELINE = TARGET_LAYOUT.baseline_rel.as_posix()
 TARGET_CATALOG = TARGET_LAYOUT.catalog_rel.as_posix()
 TARGET_MCP_CATALOG = TARGET_LAYOUT.mcp_catalog_rel.as_posix()
+LEGACY_PBIP_BASELINE = "harness/pbip-sanity-baseline.json"
+TARGET_PBIP_BASELINE = ".harness/pbip-sanity-baseline.json"
 TARGET_PACKS = TARGET_LAYOUT.packs_rel.as_posix()
 TEMPLATES = Path("harness") / "templates"
 KIT_SCRIPTS = config.SOURCE_LAYOUT.runtime_rel
@@ -329,6 +331,75 @@ def _tree(folder: Path, root: Path | None = None) -> Iterator[Path]:
 
 _PACKS_REF_RE = re.compile(r"(?<![.\w])harness/packs/")
 _RUNTIME_REF_RE = re.compile(r"(?<![.\w])scripts/harness/")
+_MD_PREFIX = r"(?<![.\w/:])"
+_MD_RUNTIME_RE = re.compile(rf"{_MD_PREFIX}scripts/harness/(?!cli\.py\s+init\b)")
+_MD_PACKS_RE = re.compile(rf"{_MD_PREFIX}harness/packs/")
+_MD_CORE_RE = re.compile(rf"{_MD_PREFIX}harness/core\.toml\b")
+_MD_BASELINE_RE = re.compile(rf"{_MD_PREFIX}harness/baseline\.json\b")
+_MD_CATALOG_RE = re.compile(rf"{_MD_PREFIX}harness/catalog\.toml\b")
+_MD_MCP_CATALOG_RE = re.compile(rf"{_MD_PREFIX}harness/mcp-catalog\.toml\b")
+_MD_PBIP_BASELINE_RE = re.compile(rf"{_MD_PREFIX}harness/pbip-sanity-baseline\.json\b")
+_MD_CONFIG_RE = re.compile(rf"{_MD_PREFIX}harness\.toml\b")
+_MD_CLAUDE_PROJECT_BRACE_RE = re.compile(
+    rf"{_MD_PREFIX}\.claude/rules/(\{{(?:product,tech,structure(?:,anti-patterns)?|tech,structure)\}}\.md)"
+)
+_MD_CLAUDE_PROJECT_FILE_RE = re.compile(
+    rf"{_MD_PREFIX}\.claude/rules/((?:product|tech|structure|anti-patterns)\.md)\b"
+)
+_MD_CLAUDE_PROJECT_PLACEHOLDER_RE = re.compile(
+    rf"{_MD_PREFIX}\.claude/rules/(<(?:camada|escopo|nome)>\.md)"
+)
+_MD_CLAUDE_CORE_BRACE_RE = re.compile(
+    rf"{_MD_PREFIX}\.claude/rules/(\{{security,ai-security,behavior,testing\}}\.md)"
+)
+_MD_CLAUDE_CORE_FILE_RE = re.compile(
+    rf"{_MD_PREFIX}\.claude/rules/((?:security|ai-security|behavior|testing)\.md)\b"
+)
+
+
+def _rewrite_consumer_markdown(data: bytes, relative: str) -> bytes:
+    """Rewrite kit-source paths to `.harness/` in installed consumer Markdown assets."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise InitError(f"{relative} is not valid UTF-8 ({exc})") from exc
+    is_adocao = relative.endswith("/harness-setup/resources/adocao.md")
+    out_lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        if is_adocao and line.startswith(("| I-03 |", "| I-10 |")):
+            out_lines.append(line)
+            continue
+        rewritten = _MD_RUNTIME_RE.sub(f"{TARGET_RUNTIME}/", line)
+        rewritten = _MD_PACKS_RE.sub(f"{TARGET_PACKS}/", rewritten)
+        rewritten = _MD_CORE_RE.sub(TARGET_CORE, rewritten)
+        rewritten = _MD_BASELINE_RE.sub(TARGET_BASELINE, rewritten)
+        rewritten = _MD_CATALOG_RE.sub(TARGET_CATALOG, rewritten)
+        rewritten = _MD_MCP_CATALOG_RE.sub(TARGET_MCP_CATALOG, rewritten)
+        rewritten = _MD_PBIP_BASELINE_RE.sub(TARGET_PBIP_BASELINE, rewritten)
+        lowered = rewritten.lower()
+        preserve_legacy_cfg = TARGET_CONFIG in rewritten or (
+            is_adocao and ("legado" in lowered or "ainda declarar" in lowered)
+        )
+        if not preserve_legacy_cfg:
+            rewritten = _MD_CONFIG_RE.sub(TARGET_CONFIG, rewritten)
+        preserve_legacy_claude_rules = is_adocao and (
+            line.startswith("| M-06 |") or "antigo" in lowered
+        )
+        if not preserve_legacy_claude_rules:
+            rewritten = _MD_CLAUDE_PROJECT_BRACE_RE.sub(r".claude/rules/project/\1", rewritten)
+            rewritten = _MD_CLAUDE_PROJECT_FILE_RE.sub(r".claude/rules/project/\1", rewritten)
+            rewritten = _MD_CLAUDE_PROJECT_PLACEHOLDER_RE.sub(
+                r".claude/rules/project/\1", rewritten
+            )
+            rewritten = _MD_CLAUDE_CORE_BRACE_RE.sub(r".claude/rules/core/\1", rewritten)
+            rewritten = _MD_CLAUDE_CORE_FILE_RE.sub(r".claude/rules/core/\1", rewritten)
+        out_lines.append(rewritten)
+    return "".join(out_lines).encode("utf-8")
+
+
+def _read_consumer_asset(path: Path, root: Path, dest: str) -> bytes:
+    raw = _read_bytes(path, root)
+    return _rewrite_consumer_markdown(raw, dest) if dest.endswith(".md") else raw
 
 
 def _rewrite_core_toml(data: bytes) -> bytes:
@@ -400,17 +471,17 @@ def kit_files(source: Path) -> Iterator[tuple[str, bytes]]:
     if not plugin_root.is_dir():
         raise InitError(f"kit source `{source.as_posix()}` has no plugin/ directory")
     for rule in CORE_RULES:
-        yield f".claude/rules/core/{rule}", _read_bytes(plugin_root / "rules" / rule, plugin_root)
+        dest = f".claude/rules/core/{rule}"
+        yield dest, _read_consumer_asset(plugin_root / "rules" / rule, plugin_root, dest)
     for agent in CORE_AGENTS:
-        yield (
-            f".claude/agents/{agent}.md",
-            _read_bytes(plugin_root / "agents" / f"{agent}.md", plugin_root),
-        )
+        dest = f".claude/agents/{agent}.md"
+        yield dest, _read_consumer_asset(plugin_root / "agents" / f"{agent}.md", plugin_root, dest)
     for skill in CORE_SKILLS:
         skill_root = plugin_root / "skills" / skill
         for path in _tree(skill_root, root=plugin_root):
             relative = path.relative_to(skill_root).as_posix()
-            yield f".claude/skills/{skill}/{relative}", _read_bytes(path, plugin_root)
+            dest = f".claude/skills/{skill}/{relative}"
+            yield dest, _read_consumer_asset(path, plugin_root, dest)
 
 
 def load_packs(source: Path, names: Sequence[str]) -> tuple[Pack, ...]:
@@ -429,7 +500,8 @@ def pack_files(source: Path, pack: Pack) -> Iterator[tuple[str, bytes]]:
         data = _rewrite_pack_toml(raw, pack.name) if rel_in_pack == config.PACK_FILE else raw
         yield f"{TARGET_PACKS}/{pack.name}/{rel_in_pack}", data
     for rule in pack.rules:
-        yield f".claude/rules/packs/{Path(rule).name}", _read_bytes(pack.root / rule, pack.root)
+        dest = f".claude/rules/packs/{Path(rule).name}"
+        yield dest, _read_consumer_asset(pack.root / rule, pack.root, dest)
     if not (pack.skills or pack.agents):
         return
     plugin_root = source / "plugin"
@@ -440,12 +512,11 @@ def pack_files(source: Path, pack: Pack) -> Iterator[tuple[str, bytes]]:
         skill_root = plugin_root / "skills" / skill
         for path in _tree(skill_root, root=plugin_root):
             relative = path.relative_to(skill_root).as_posix()
-            yield f".claude/skills/{skill}/{relative}", _read_bytes(path, plugin_root)
+            dest = f".claude/skills/{skill}/{relative}"
+            yield dest, _read_consumer_asset(path, plugin_root, dest)
     for agent in pack.agents:
-        yield (
-            f".claude/agents/{agent}.md",
-            _read_bytes(plugin_root / "agents" / f"{agent}.md", plugin_root),
-        )
+        dest = f".claude/agents/{agent}.md"
+        yield dest, _read_consumer_asset(plugin_root / "agents" / f"{agent}.md", plugin_root, dest)
 
 
 def _agent_dir() -> str:
@@ -464,7 +535,8 @@ def extra_skill_files(source: Path, skills: Sequence[str]) -> Iterator[tuple[str
         skill_root = plugin_root / "skills" / skill
         for path in _tree(skill_root, root=plugin_root):
             relative = path.relative_to(skill_root).as_posix()
-            yield f"{agent_dir}/skills/{skill}/{relative}", _read_bytes(path, plugin_root)
+            dest = f"{agent_dir}/skills/{skill}/{relative}"
+            yield dest, _read_consumer_asset(path, plugin_root, dest)
 
 
 def render_hooks(source: Path, packs: Sequence[Pack]) -> bytes:
@@ -971,6 +1043,73 @@ def _validate_legacy_config_if_present(path: Path, rel_label: str) -> None:
         raise InitError(f"{rel_label} is not valid TOML ({exc})") from exc
 
 
+_LEGACY_AP_PATHS_RE = re.compile(r"^paths:[ \t]*(.*)$")
+_LEGACY_AP_INLINE_RE = re.compile(
+    r"""^\[[ \t]*(["']?)(\./)?"""
+    r"""\.claude/rules/anti-patterns\.md\1[ \t]*\][ \t]*$"""
+)
+_LEGACY_AP_BLOCK_ITEM_RE = re.compile(
+    r"""^([ \t]*-[ \t]*)(["']?)(\./)?"""
+    r"""\.claude/rules/anti-patterns\.md\2([ \t]*)$"""
+)
+
+
+def _rewrite_legacy_anti_patterns_filter(data: bytes) -> tuple[bytes, bool]:
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data, False
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0] not in ("---\n", "---\r\n"):
+        return data, False
+    end_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].rstrip("\r\n") == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        return data, False
+    frontmatter = lines[1:end_idx]
+    matches: list[tuple[int, str]] = []
+    for idx, line in enumerate(frontmatter):
+        match = _LEGACY_AP_PATHS_RE.match(line.rstrip("\r\n"))
+        if match is not None:
+            matches.append((idx, match.group(1)))
+    if len(matches) != 1:
+        return data, False
+    paths_idx, after_colon = matches[0]
+    if after_colon:
+        if _LEGACY_AP_INLINE_RE.match(after_colon) is None:
+            return data, False
+        lines[1 + paths_idx] = lines[1 + paths_idx].replace(
+            ".claude/rules/anti-patterns.md",
+            ".claude/rules/project/anti-patterns.md",
+            1,
+        )
+        return "".join(lines).encode("utf-8"), True
+    item_indices: list[int] = []
+    for idx in range(paths_idx + 1, len(frontmatter)):
+        raw_line = frontmatter[idx].rstrip("\r\n")
+        if not raw_line.strip():
+            continue
+        if raw_line.lstrip(" \t").startswith("#"):
+            continue
+        if not raw_line.startswith((" ", "\t")):
+            break
+        item_indices.append(idx)
+    if len(item_indices) != 1:
+        return data, False
+    item_idx = item_indices[0]
+    if _LEGACY_AP_BLOCK_ITEM_RE.match(frontmatter[item_idx].rstrip("\r\n")) is None:
+        return data, False
+    lines[1 + item_idx] = lines[1 + item_idx].replace(
+        ".claude/rules/anti-patterns.md",
+        ".claude/rules/project/anti-patterns.md",
+        1,
+    )
+    return "".join(lines).encode("utf-8"), True
+
+
 def _plan_legacy_migration(
     source: Path,
     target: Path,
@@ -1012,6 +1151,33 @@ def _plan_legacy_migration(
                 _validate_legacy_config_if_present(dotdir_cfg, TARGET_CONFIG)
                 remove_legacy_cfg = True
 
+    legacy_pbip = target / LEGACY_PBIP_BASELINE
+    dotdir_pbip = target / TARGET_PBIP_BASELINE
+    remove_legacy_pbip = False
+
+    if legacy_pbip.exists() or _has_symlink_component(target, LEGACY_PBIP_BASELINE):
+        if _has_symlink_component(target, LEGACY_PBIP_BASELINE):
+            raise InitError(f"`{LEGACY_PBIP_BASELINE}` is a symlink; refusing to migrate")
+        if not _is_within(legacy_pbip.resolve(), resolved_target):
+            raise InitError(
+                f"`{LEGACY_PBIP_BASELINE}` resolves outside the target; refusing to migrate"
+            )
+        if legacy_pbip.is_file():
+            if _has_symlink_component(target, TARGET_PBIP_BASELINE):
+                raise InitError(f"`{TARGET_PBIP_BASELINE}` is a symlink; refusing to migrate")
+            if not _is_within(dotdir_pbip.resolve(), resolved_target):
+                raise InitError(
+                    f"`{TARGET_PBIP_BASELINE}` resolves outside the target; refusing to migrate"
+                )
+            if not dotdir_pbip.exists():
+                actions.append(Action(TARGET_PBIP_BASELINE, "migrate", legacy_pbip.read_bytes()))
+                remove_legacy_pbip = True
+            elif dotdir_pbip.is_file():
+                if dotdir_pbip.read_bytes() == legacy_pbip.read_bytes():
+                    remove_legacy_pbip = True
+            else:
+                raise InitError(f"`{TARGET_PBIP_BASELINE}` exists in the target but is not a file")
+
     removals: list[Action] = []
     for rel_path in sorted(_legacy_kit_allowlist(source)):
         candidate = target / rel_path
@@ -1023,6 +1189,8 @@ def _plan_legacy_migration(
             raise InitError(f"`{rel_path}` resolves outside the target; refusing to remove")
         if candidate.is_file():
             removals.append(Action(rel_path, "remove", b""))
+    if remove_legacy_pbip:
+        removals.append(Action(LEGACY_PBIP_BASELINE, "remove", b""))
     if remove_legacy_cfg:
         removals.append(Action("harness.toml", "remove", b""))
     for rule_name in sorted(_CLAUDE_PROJECT_RULE_NAMES):
@@ -1045,6 +1213,8 @@ def _plan_legacy_migration(
                 dest_action = next((a for a in actions if a.path == dest_rel), None)
                 if dest_action is not None and dest_action.status != "skipped":
                     migrated_rule = flat_path.read_bytes()
+                    if rule_name == "anti-patterns.md":
+                        migrated_rule, _ = _rewrite_legacy_anti_patterns_filter(migrated_rule)
                     actions = [
                         Action(dest_rel, "migrate", migrated_rule)
                         if action.path == dest_rel
@@ -1151,6 +1321,7 @@ def _validate_target_rel(target: Path, resolved_target: Path, relative: str) -> 
 def _is_allowed_legacy_remove(relative: str) -> bool:
     if relative in {
         "harness.toml",
+        LEGACY_PBIP_BASELINE,
         config.SOURCE_LAYOUT.core_rel.as_posix(),
         config.SOURCE_LAYOUT.baseline_rel.as_posix(),
         config.SOURCE_LAYOUT.catalog_rel.as_posix(),
@@ -1220,6 +1391,11 @@ def apply(target: Path, actions: Sequence[Action]) -> None:
                     f"refusing to remove `{action.path}` before "
                     f"`.claude/rules/project/{rule_name}` exists on disk"
                 )
+        if action.path == LEGACY_PBIP_BASELINE and not (target / TARGET_PBIP_BASELINE).is_file():
+            raise InitError(
+                f"refusing to remove `{LEGACY_PBIP_BASELINE}` before "
+                f"`{TARGET_PBIP_BASELINE}` exists on disk"
+            )
         if dest.is_file():
             dest.unlink()
             removed_any = True
@@ -1302,6 +1478,50 @@ def pack_warnings(
     return warnings
 
 
+def _migration_warnings(target: Path, actions: Sequence[Action]) -> list[str]:
+    warnings: list[str] = []
+    legacy_pbip = target / LEGACY_PBIP_BASELINE
+    dotdir_pbip = target / TARGET_PBIP_BASELINE
+    if (
+        not _has_symlink_component(target, LEGACY_PBIP_BASELINE)
+        and not _has_symlink_component(target, TARGET_PBIP_BASELINE)
+        and _is_within(legacy_pbip.resolve(), target.resolve())
+        and _is_within(dotdir_pbip.resolve(), target.resolve())
+        and legacy_pbip.is_file()
+        and dotdir_pbip.is_file()
+    ):
+        try:
+            diverges = legacy_pbip.read_bytes() != dotdir_pbip.read_bytes()
+        except OSError:
+            diverges = False
+        if diverges:
+            warnings.append(
+                f"WARNING: both {LEGACY_PBIP_BASELINE} and {TARGET_PBIP_BASELINE} exist with "
+                "different content; both were kept unchanged (merge manually)"
+            )
+    ap_rel = ".claude/rules/project/anti-patterns.md"
+    ap_action = next((a for a in actions if a.path == ap_rel), None)
+    if ap_action is not None and ap_action.status != "skipped":
+        ap_path = target / ap_rel
+        if (
+            not _has_symlink_component(target, ap_rel)
+            and _is_within(ap_path.resolve(), target.resolve())
+            and ap_path.is_file()
+        ):
+            try:
+                raw = ap_path.read_bytes()
+            except OSError:
+                raw = b""
+            if raw and _rewrite_legacy_anti_patterns_filter(raw)[1]:
+                warnings.append(
+                    f"WARNING: {ap_rel} still uses legacy paths filter "
+                    '".claude/rules/anti-patterns.md"; update it manually to '
+                    '".claude/rules/project/anti-patterns.md" '
+                    "(project-owned file was kept unchanged)"
+                )
+    return warnings
+
+
 def render_report(target: Path, actions: Sequence[Action], options: Options) -> str:
     mode = " (dry-run, nothing written)" if options.dry_run else ""
     lines = [f"HARNESS INIT{mode}: {target.as_posix()}"]
@@ -1319,6 +1539,7 @@ def render_report(target: Path, actions: Sequence[Action], options: Options) -> 
             skills=options.skills,
         )
     )
+    lines.extend(_migration_warnings(target, actions))
     return "\n".join(lines)
 
 

@@ -1,7 +1,7 @@
 {
   "name": "ai-harness",
   "displayName": "AI Harness",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "description": "Regras universais em PT-BR, 49 skills sob demanda e 5 subagentes nativos do Claude Code.",
   "suggestedPrompts": []
 }

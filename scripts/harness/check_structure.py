@@ -375,6 +375,7 @@ def _local_markdown_refs(text: str) -> set[str]:
         if (
             not target
             or "://" in target
+            or "..." in raw
             or target.startswith(("mailto:", "tel:", "/"))
             or DRIVE_PATH.match(target)
             or any(char in target for char in "<>*{}")
@@ -407,28 +408,9 @@ def _is_standalone_kit_guidance(path: Path, root: Path) -> bool:
     return False
 
 
-def _dotdir_equivalent_exists(root: Path, ref: str, layout: config.Layout) -> bool:
-    """Allow kit-owned plugin guidance to name source paths whose `.harness/` target exists."""
-    if layout != config.DOTDIR_LAYOUT:
-        return False
-    if ref.startswith("harness/"):
-        return (root / ".harness" / ref.removeprefix("harness/")).exists()
-    if ref.startswith("scripts/harness/"):
-        return (root / ".harness" / "runtime" / ref.removeprefix("scripts/harness/")).exists()
-    if ref.startswith(".claude/rules/"):
-        rel_rule = ref.removeprefix(".claude/rules/")
-        if "/" not in rel_rule:
-            return any(
-                (root / ".claude" / "rules" / bucket / rel_rule).exists()
-                for bucket in ("core", "packs", "project")
-            )
-    return False
-
-
 def check_references(root: Path) -> list[str]:
     errors: list[str] = []
     is_standalone = not (root / PLUGIN / "plugin.json").is_file()
-    layout = config.detect_layout(root)
     for path in guidance_files(root):
         text = read(path)
         rel_path = rel(path, root)
@@ -440,7 +422,6 @@ def check_references(root: Path) -> list[str]:
             if not (root / r).exists()
             and not (is_standalone and r == "docs/adr/")
             and not (relax_kit and r.startswith(STANDALONE_OPTIONAL_PREFIXES))
-            and not (relax_kit and _dotdir_equivalent_exists(root, r, layout))
         }
         missing_links = {
             r

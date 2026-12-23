@@ -4,6 +4,19 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.19.1] - 2026-12-22
+
+### Corrigido
+
+- **Caminhos legados em `.md` instalados (`K-01`, [ADR-0063](docs/adr/0063-strict-dotdir-markdown-rewrite-and-structure-gate.md)):** `scripts/harness/init.py` aplica `_rewrite_consumer_markdown` em arquivos `.md` `kit-owned` (`kit_files`, `pack_files`, `extra_skill_files`), cobrindo `scripts/harness/` (preservando `scripts/harness/cli.py init`), `harness/packs/`, `harness/core.toml`, `harness/baseline.json`, `harness/catalog.toml`, `harness/mcp-catalog.toml`, `harness/pbip-sanity-baseline.json` e `harness.toml`, e preservando `<ai-harness>/...`, `../`, `origin/main:...` e citações legadas em `adocao.md`; no dialeto Claude, aplica o 4º mapeamento `.claude/rules/` -> `.claude/rules/project/` e `.claude/rules/core/`, e atualiza `plugin/rules/CLAUDE.md` para reconhecer `.harness/runtime/verify.py` e `scripts/harness/verify.py`.
+- **Migração seletiva de `anti-patterns.md` no dialeto Claude (`K-02`, Opção A):** `tools/export_claude.py` reescreve `paths:` apenas na migração flat→project quando o frontmatter YAML inicial possui exatamente `1` entrada igual a `.claude/rules/anti-patterns.md` (preservando filtros customizados, listas múltiplas e arquivos sem `paths:`); quando `.claude/rules/project/anti-patterns.md` já existe pós-`v0.18.0`, preserva o arquivo `project-owned` byte a byte e emite apenas `WARNING:`.
+- **Migração atômica e fallback de leitura de `pbip-sanity-baseline.json` (`K-03`):** `scripts/harness/init.py` migra `harness/pbip-sanity-baseline.json` para `.harness/pbip-sanity-baseline.json` byte a byte (independentemente de `--packs`, com checagem symlink/`_is_within` e guarda antes do `unlink`, preservando ambos com `WARNING:` se divergirem); `harness/packs/bi-pbip/scripts/check_pbip_sanity.py` lê o caminho legado em fallback somente leitura com aviso em `stderr` (*fail-closed* em JSON inválido) mantendo `--write-baseline` em `.harness/`.
+- **Endurecimento de `scripts/harness/check_structure.py`:** remove `_dotdir_equivalent_exists` para reprovar consumidores `.harness/` cujos `.md` `kit-owned` citem caminhos legados; ignora `"..." in raw` em `_local_markdown_refs` (`cross-repo-handoff/SKILL.md:34`) e reconhece `.claude/mcp_config.json` em `relax_kit` (`mcp-governance/SKILL.md:12`), validados por varredura de todos os `15` packs e skills não-meta com dupla execução de `init`.
+
+### Alterado
+
+- **Bump sincronizado para `0.19.1`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py` e `CHANGELOG.md`, mantendo `scripts/harness/cli.py` intocado ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)) e com atualização humana de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.19.0] - 2026-12-22
 
 ### Adicionado

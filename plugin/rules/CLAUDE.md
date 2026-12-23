@@ -31,10 +31,10 @@ O `CLAUDE.md` e as regras em `.claude/rules/` de cada repositório complementam 
 
 ## 5. Sensores Entre Tarefas e na Conclusão
 
-| Momento | Com kit local (`python scripts/harness/verify.py` presente) | Sem kit local |
+| Momento | Com kit local (`python .harness/runtime/verify.py` ou `python scripts/harness/verify.py` presente) | Sem kit local |
 | :--- | :--- | :--- |
-| Entre tarefas (`verify --fast`) | `python scripts/harness/verify.py --fast` | testes e lint rápidos do próprio projeto |
-| Na conclusão (`verify` completo) | `python scripts/harness/verify.py` | suíte completa de testes, lint e checagem de tipos do projeto |
+| Entre tarefas (`verify --fast`) | `python .harness/runtime/verify.py --fast` (ou `python scripts/harness/verify.py --fast` na fonte canônica) | testes e lint rápidos do próprio projeto |
+| Na conclusão (`verify` completo) | `python .harness/runtime/verify.py` (ou `python scripts/harness/verify.py` na fonte canônica) | suíte completa de testes, lint e checagem de tipos do projeto |
 
 - Em sistemas Unix onde `python` não for Python 3, use `python3`.
 - Gate vermelho não se contorna: corrija o código ou o documento, nunca o sensor. Sensor errado é mudança de harness e exige ADR antes da alteração.
