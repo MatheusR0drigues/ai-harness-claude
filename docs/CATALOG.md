@@ -56,7 +56,7 @@ Fonte única de verdade: `harness/catalog.toml` (consultável em runtime por `sc
 
 ---
 
-## Skills do Catálogo (`49` em `plugin/skills/`)
+## Skills do Catálogo (`50` em `plugin/skills/`)
 
 ### Regime `core` (`6` universais)
 
@@ -106,7 +106,7 @@ Fonte única de verdade: `harness/catalog.toml` (consultável em runtime por `sc
 | `changelog-patch-notes` | `constellation` | `1` | `release-craft` | — | `conventional-commits-pr`, `pr-impact-analysis`, `product-video-tutorial` | `CHANGELOG.md` Keep a Changelog + SemVer e Patch Notes factuais (`<= 3` entregas + `held_back`). |
 | `anthropic-claude-api` | `constellation` | `2` | `ai-engineering` | — | `mcp-governance`, `secure-rag-design`, `resilience-patterns` | API da Anthropic (`/v1/messages`), SDKs, Prompt Caching, Adaptive/Extended Thinking, Tool Use e Batches. |
 
-### Regime `standalone` (`15`, avulsas via `--skills`)
+### Regime `standalone` (`16`, avulsas via `--skills`)
 
 | Skill | Regime | `min_profile` | Compõe com | Propósito |
 | :--- | :--- | :--- | :--- | :--- |
@@ -122,7 +122,8 @@ Fonte única de verdade: `harness/catalog.toml` (consultável em runtime por `sc
 | `secure-rag-design` | `standalone` | `2` | `mcp-governance`, `vault-graph-rag`, `chatbot-context-memory` | RAG seguro (`LLM01`, `LLM02`, `LLM08`): Authorization-First Retrieval e segregação de índices. |
 | `postgres-ci-integration` | `standalone` | `2` | `write-tests`, `pipeline-ci-cd`, `secure-rag-design`, `resilience-patterns` | PostgreSQL/pgvector em `tmpfs` (`fsync=off`), Alembic completo (`VARCHAR(32)`), Outbox lease fencing e Neon condicional. |
 | `playwright-edge-synthetic` | `standalone` | `2` | `verify-app`, `auth-bff-oauth`, `pipeline-ci-cd` | `bypassCSP: false`, `page.clock` para `AbortController`, `tsconfig.e2e.json`, `APIRequestContext` e `@smoke` sintético. |
-| `product-video-tutorial` | `standalone` | `2` | `changelog-patch-notes`, `dtcg-design-tokens`, `verify-app`, `playwright-edge-synthetic`, `streamlit-production`, `powerbi-pbip-tmdl` | Vídeos tutoriais e patch notes determinísticos em 2 camadas (`--mode draft` US$ 0,00 -> gate -> `--mode studio` Vertex AI ADC). |
+| `product-video-tutorial` | `standalone` | `2` | `explainer-video`, `changelog-patch-notes`, `dtcg-design-tokens`, `verify-app`, `playwright-edge-synthetic`, `streamlit-production`, `powerbi-pbip-tmdl` | Vídeos tutoriais e patch notes determinísticos em 2 camadas (`--mode draft` US$ 0,00 -> gate -> `--mode studio` Vertex AI ADC). |
+| `explainer-video` | `standalone` | `2` | `product-video-tutorial`, `dtcg-design-tokens`, `dataviz-accessibility-darkmode`, `changelog-patch-notes` | Vídeos explicativos editoriais `16:9` sem UI viva (`stage.html`, DTCG `2025.10`, `--mode draft` US$ 0,00 -> `--mode studio` Vertex AI ADC). |
 | `ecosystem-audit-triage` | `standalone` | `2` | `ecosystem-delivery-orchestrator`, `cross-repo-handoff`, `pr-impact-analysis`, `repo-map` | Auditoria e triagem read-only multi-repositório (`gh-issues`, `git-parity`, `P0`–`P3`/FinOps e `audit-candidates.json` v1.0). |
 | `ecosystem-delivery-orchestrator` | `standalone` | `2` | `ecosystem-audit-triage`, `git-worktree-flow`, `fix-bug`, `write-tests`, `cross-repo-handoff`, `review`, `terraform-iac`, `changelog-patch-notes`, `product-video-tutorial` | Orquestração de entrega multi-repositório (`batch-plan`, Lote 1 `code` / Lote 2 `iac`, `1` executor/repo e `cleanup-worktrees`). |
 
@@ -133,6 +134,7 @@ Skills com dependências fora do runtime `stdlib-only` declaram `external_requir
 | Skill | Pré-requisitos declarados | Observação de custo / escopo |
 | :--- | :--- | :--- |
 | `product-video-tutorial` | `ffmpeg`, `playwright>=1.66`, `edge-tts>=7.4`, `gcp-vertex-ai-adc (--mode studio)` | Estágio 1 (`--mode draft`) roda localmente a US\$ 0,00; Vertex AI ADC (`GCP_PROJECT_ID`) só é acionado no `--mode studio` após aprovação humana. |
+| `explainer-video` | `ffmpeg`, `playwright>=1.66`, `edge-tts>=7.4`, `gcp-vertex-ai-adc (--mode studio)` | Estágio 1 (`--mode draft`) roda localmente a US\$ 0,00; Vertex AI ADC (`GCP_PROJECT_ID`) só é acionado no `--mode studio` após aprovação humana ou opt-in direto. |
 | `ecosystem-audit-triage` | `gh (opcional)`, `terraform (opcional)` | `gh` para coleta read-only de issues e token em memória (`--gh-user`) via `ecosystem_ops.py`; `terraform` apenas na triagem de alvos IaC. |
 | `ecosystem-delivery-orchestrator` | `gh (opcional)`, `terraform (opcional)` | `gh` para checagens/PRs pós-Gate Humano 2; `terraform` apenas no Lote 2 (`iac`, com segregação `plan` vs. `apply`). |
 

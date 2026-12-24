@@ -15,6 +15,6 @@ Instale e configure o ai-harness neste repositório a partir de <caminho-do-ai-h
 ## Fluxo Determinístico
 
 1. Inspecione o alvo com `cli.py init --recommend --target <repo> --json`.
-2. Consulte os `3` perfis, `15` packs e `49` skills em [docs/CATALOG.md](docs/CATALOG.md) e simule com `--dry-run`.
+2. Consulte os `3` perfis, `15` packs e `50` skills em [docs/CATALOG.md](docs/CATALOG.md) e simule com `--dry-run`.
 3. Aplique `cli.py init` (use `--sync-config` apenas se quiser atualizar `[project].profile`, `[packs].enabled` e `[skills].enabled` em um `.harness/config.toml` existente preservando comentários).
 4. Especialize `CLAUDE.md` e `.claude/rules/project/{product,tech,structure}.md` e execute `python .harness/runtime/doctor.py` e `python .harness/runtime/verify.py`.

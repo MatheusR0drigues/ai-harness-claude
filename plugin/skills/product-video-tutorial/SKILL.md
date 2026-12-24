@@ -7,6 +7,7 @@ description: "Produz vídeos tutoriais de produto (Modo A) e patch notes (Modo B
 
 Pipeline *Audio-First* em **2 camadas** (Motor Universal + Adapters multi-superfície vs. perfil declarativo `.video-harness/` por projeto) e **2 estágios** (`--mode draft` gratuito -> gate humano -> `--mode studio` Vertex AI ADC), orientado ao princípio *"carimbo de produto, não espetáculo"*.
 
+- **Escopo cruzado:** use `product-video-tutorial` quando houver **interface web ou BI viva gravável** (`React`, `Streamlit`, `Power BI`); para vídeos explicativos editoriais em `16:9` **sem UI viva gravável** (conceitos, arquiteturas, CLIs, plugins, pipelines ou comparativos), use `explainer-video`.
 - **Camada 1 + 2, Adapters (React/Streamlit/Power BI), `.video-harness/`, DAG Vertex AI, HTML/CSS/SVG, módulos CFR/`.otio` e 12 Anti-Padrões:** [Arquitetura, Adapters e DAG de Áudio](./references/architecture-and-adapters.md)
 - **Física M3E, Fitts, Sincronia `Arrival-Anchored at_word`, Bento/SUI/Gráficos, Ritmo, Kit Multi-Cut, Áudio Broadcast e QA (`Teste Mudo`):** [Movimento, Áudio Broadcast e QA](./references/motion-audio-and-qa.md)
 

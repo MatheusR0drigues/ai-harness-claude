@@ -1,6 +1,6 @@
 # ai-harness
 
-Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.21.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
+Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.22.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
 
 O `ai-harness` transforma qualquer repositório em um ambiente seguro e verificável para agentes: regras universais em PT-BR, skills de workflow, subagentes nativos, hooks de ciclo de vida, guardas de segurança em tempo real e gates determinísticos. A partir da v0.4.0, tudo isso é projetado **dentro do próprio repositório** por um único comando (`cli.py init`), sem depender de instalação global ([ADR-0038](docs/adr/0038-standalone-kit-and-opensource-packaging.md)).
 
@@ -8,6 +8,12 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 > Em runtime, todos os scripts do harness (`scripts/harness/`, `plugin/scripts/` e `harness/packs/`) dependem apenas da biblioteca padrão do Python (`>= 3.11`, `[project] dependencies = []`). Ferramentas como `pytest`, `ruff` e `pyright` são usadas apenas no desenvolvimento do próprio `ai-harness` via `uv`.
 
 ---
+
+## O que mudou na v0.22.0
+
+- **Nova skill `standalone` `explainer-video` e catálogo com `50` skills ([ADR-0067](docs/adr/0067-explainer-video-skill.md)):**
+  - **Vídeos explicativos editoriais `16:9` (`100%` Markdown):** cria `plugin/skills/explainer-video/SKILL.md` e `references/` (`editorial-stage-and-primitives.md`, `audio-capture-and-qa.md`) com palco `stage.html` `1920x972`, tokens W3C DTCG `2025.10`, captura Playwright `2x`, política Audio-First (`--mode draft` padrão `US$ 0,00` e opt-in `--mode studio` Vertex AI ADC), doca `libass` `1920x108` e masterização `-14,0 LUFS`.
+  - **Roteamento cruzado e sincronização (`16` `standalone`):** separa formalmente `explainer-video` (sem UI viva gravável) de `product-video-tutorial` (UI real gravável) com `composes_with` recíproco em `harness/catalog.toml` sem `detect_hints` amplos, atualizando manifestos, documentação, exportador Claude e versão `0.22.0`.
 
 ## O que mudou na v0.21.0
 
@@ -113,7 +119,7 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 | Superfície | Origem no repo | Onde atua | O que entrega |
 | :--- | :--- | :--- | :--- |
 | **Kit Local (standalone)** | `scripts/harness/` + `harness/` + `plugin/` | Cada repositório alvo, via `cli.py init` | Core Bundle e packs em `<alvo>/.claude/`, hooks em `.claude/settings.json`, baseline `<alvo>/.harness/core.toml`, `<alvo>/.harness/runtime/` (`check_tamper.py` + `<alvo>/.harness/baseline.json`, `verify.py`) e config `<alvo>/.harness/config.toml` ([ADR-0061](docs/adr/0061-harness-dotdir-layout.md)). É o modo principal. |
-| **Plugin Global (opcional)** | `plugin/` | `~/.claude/`, via `cli.py install-global` | Catálogo completo: regras universais, 49 skills, 5 subagentes e scripts auxiliares (`check_secrets.py`, `validate_spec.py`, `pr_via_rest_api.py`). **Não** injeta hooks globais nem altera configuração MCP. |
+| **Plugin Global (opcional)** | `plugin/` | `~/.claude/`, via `cli.py install-global` | Catálogo completo: regras universais, 50 skills, 5 subagentes e scripts auxiliares (`check_secrets.py`, `validate_spec.py`, `pr_via_rest_api.py`). **Não** injeta hooks globais nem altera configuração MCP. |
 
 O `plugin/` é a fonte única do conteúdo: `init` copia dele apenas o Core Bundle e o que os packs escolhidos declaram, mantendo cada projeto enxuto. Não há sincronização automática entre repositórios por CI ou GitHub App; atualizar o kit é sempre uma reexecução explícita de `cli.py init --force`.
 
@@ -133,7 +139,7 @@ As camadas de contexto da [ADR-0016](docs/adr/0016-repository-context-profiles.m
 
 | Caminho | Finalidade |
 | :--- | :--- |
-| `plugin/` | Catálogo distribuível: `plugin/plugin.json`, `plugin/rules/`, `plugin/skills/` (49), `plugin/agents/` (5) e `plugin/scripts/`. |
+| `plugin/` | Catálogo distribuível: `plugin/plugin.json`, `plugin/rules/`, `plugin/skills/` (50), `plugin/agents/` (5) e `plugin/scripts/`. |
 | `scripts/harness/` | Runtime `stdlib-only`: CLI, dispatcher de hooks (`hook.py`), guardas (`guards.py`), scanners, `catalog.py`, `verify.py`, `doctor.py`, `check_tamper.py`, `init.py` e `install_global.py`. |
 | `harness/core.toml` | Baseline obrigatório com `required_gates` e `required_guards`, mesclado antes do `harness.toml` de cada projeto ([ADR-0011](docs/adr/0011-split-core-and-project-config.md)). |
 | `harness/catalog.toml` | Manifesto declarativo de perfis (`1..3`), packs e skills (`core`, `profile`, `constellation`, `standalone`, `meta`), validado por `check_structure.py`. |

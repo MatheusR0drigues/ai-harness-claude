@@ -302,7 +302,7 @@ group = "ai-engineering"
 composes_with = ["mcp-governance", "secure-rag-design", "resilience-patterns"]
 tags = ["anthropic", "claude", "messages-api", "prompt-caching", "thinking", "tool-use"]
 
-# --- Standalone Skills (15) ---
+# --- Standalone Skills (16) ---
 
 [skills.dataops-ci-cd]
 regime = "standalone"
@@ -392,6 +392,7 @@ detect_hints = ["playwright.config.ts", "@playwright/test"]
 regime = "standalone"
 min_profile = 2
 composes_with = [
+  "explainer-video",
   "changelog-patch-notes",
   "dtcg-design-tokens",
   "verify-app",
@@ -401,6 +402,23 @@ composes_with = [
 ]
 tags = ["video", "tutorial", "patch-notes", "playwright", "ffmpeg", "vertex-ai"]
 detect_hints = [".video-harness/"]
+external_requirements = [
+  "ffmpeg",
+  "playwright>=1.66",
+  "edge-tts>=7.4",
+  "gcp-vertex-ai-adc (--mode studio)",
+]
+
+[skills.explainer-video]
+regime = "standalone"
+min_profile = 2
+composes_with = [
+  "product-video-tutorial",
+  "dtcg-design-tokens",
+  "dataviz-accessibility-darkmode",
+  "changelog-patch-notes",
+]
+tags = ["video", "explainer", "editorial", "motion-graphics", "svg", "ffmpeg", "playwright", "vertex-ai"]
 external_requirements = [
   "ffmpeg",
   "playwright>=1.66",

@@ -153,6 +153,7 @@ SKILLS = (
     "conventional-commits-pr",
     "changelog-patch-notes",
     "product-video-tutorial",
+    "explainer-video",
     "frontend-visual-craft",
     "azure-terraform-waf",
     "anthropic-claude-api",

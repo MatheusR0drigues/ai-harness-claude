@@ -867,14 +867,14 @@ def test_load_catalog_validates_canonical_manifest() -> None:
     assert set(catalog.packs) == config.SUPPORTED_PACKS
 
     skill_dirs = {p.name for p in (config.REPO_ROOT / "plugin" / "skills").iterdir() if p.is_dir()}
-    assert len(skill_dirs) == 49
+    assert len(skill_dirs) == 50
     assert set(catalog.skills) == skill_dirs
 
     core_skills = {k for k, v in catalog.skills.items() if v.regime == "core"}
     assert core_skills == check_structure.CORE_SKILL_NAMES
     assert len(core_skills) == 6
     standalone_skills = {k for k, v in catalog.skills.items() if v.regime == "standalone"}
-    assert len(standalone_skills) == 15
+    assert len(standalone_skills) == 16
     assert catalog.skills["harness-setup"].regime == "meta"
     assert catalog.skills["dataops-ci-cd"].regime == "standalone"
     assert catalog.skills["pr-via-rest-api"].regime == "standalone"
@@ -927,16 +927,16 @@ def test_load_catalog_validates_canonical_manifest() -> None:
     assert "frontend-visual-craft" in catalog.skills["dataviz-accessibility-darkmode"].composes_with
 
 
-def test_catalog_has_49_skills_and_24_constellation() -> None:
-    """Requisitos 2.4, 3.4 e 7.1: catalogo declara 49 skills (24 constellation, 15 standalone)."""
+def test_catalog_has_50_skills_and_24_constellation() -> None:
+    """Requisitos 2.4, 3.4 e 7.1: catalogo declara 50 skills (24 constellation, 16 standalone)."""
     catalog = config.load_catalog(config.REPO_ROOT)
 
-    assert len(catalog.skills) == 49
+    assert len(catalog.skills) == 50
     regimes = [entry.regime for entry in catalog.skills.values()]
     assert regimes.count("core") == 6
     assert regimes.count("profile") == 3
     assert regimes.count("constellation") == 24
-    assert regimes.count("standalone") == 15
+    assert regimes.count("standalone") == 16
     assert regimes.count("meta") == 1
 
     azure_skill = catalog.skills["azure-terraform-waf"]

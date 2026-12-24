@@ -4,6 +4,17 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.22.0] - 2026-12-24
+
+### Adicionado
+
+- **Nova skill `standalone` `explainer-video` ([ADR-0067](docs/adr/0067-explainer-video-skill.md)):** adiciona `plugin/skills/explainer-video/SKILL.md` (`<= 120` linhas, `0` arquivos `.py`) e suas referências `editorial-stage-and-primitives.md` e `audio-capture-and-qa.md` para vídeos explicativos editoriais `16:9` (palco `stage.html` `1920x972`, física M3E sem `linear`, tokens W3C DTCG `2025.10`, captura Playwright `2x`, pipeline Audio-First `--mode draft` a `US$ 0,00` com opt-in `--mode studio` Vertex AI ADC, doca `libass` `1920x108` e masterização `-14,0 LUFS`), registrada em `harness/catalog.toml` sem `detect_hints` amplos.
+
+### Alterado
+
+- **Roteamento cruzado e catálogo com `50` skills (`16` `standalone`):** adiciona roteamento cruzado bidirecional entre `explainer-video` e `product-video-tutorial` (`SKILL.md` e `composes_with` recíproco em `harness/catalog.toml`), sincronizando a contagem de `50` skills em `plugin/plugin.json`, `README.md`, `CONTRIBUTING.md`, `docs/CATALOG.md`, `tools/export_claude.py` e `tools/_claude_templates.py`.
+- **Bump sincronizado para `0.22.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py` e `CHANGELOG.md`, com refresh humano de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.21.0] - 2026-12-23
 
 ### Adicionado

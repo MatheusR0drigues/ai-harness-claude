@@ -1,6 +1,6 @@
 # Contribuindo para o `ai-harness`
 
-Obrigado pelo interesse em contribuir com o **ai-harness**! Este guia descreve o fluxo de desenvolvimento local, os padrões de qualidade, como estender o catálogo (`49 skills`, `5 subagentes` core — `researcher`, `planner`, `implementer`, `code-reviewer`, `security-auditor` — e `15` packs em `harness/packs/`) e como registrar decisões arquiteturais em `docs/adr/`.
+Obrigado pelo interesse em contribuir com o **ai-harness**! Este guia descreve o fluxo de desenvolvimento local, os padrões de qualidade, como estender o catálogo (`50 skills`, `5 subagentes` core — `researcher`, `planner`, `implementer`, `code-reviewer`, `security-auditor` — e `15` packs em `harness/packs/`) e como registrar decisões arquiteturais em `docs/adr/`.
 
 ## Pré-requisitos e Ambiente Local
 

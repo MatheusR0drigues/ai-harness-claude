@@ -301,3 +301,10 @@ def test_changelog_patch_notes_composes_with_native_motion_graphics() -> None:
         "held_back",
     ):
         assert token in section_3, f"changelog-patch-notes section ## 3 missing `{token}`"
+
+
+def test_product_video_skill_cross_routes_to_explainer_video() -> None:
+    text = SKILL_MD.read_text(encoding="utf-8")
+    assert len(text.splitlines()) <= 120
+    assert "explainer-video" in text
+    assert re.search(r"sem\s+UI\s+(?:viva|grav[áa]vel)|sem\s+interface.*grav[áa]vel", text, re.I)

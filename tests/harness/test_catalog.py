@@ -621,3 +621,20 @@ def test_recommend_ecosystem_skills_only_when_ecosystem_contracts_exist(tmp_path
     single_rec = catalog.inspect_target(REPO_ROOT, single_target)
     assert "ecosystem-audit-triage" not in single_rec.skills
     assert "ecosystem-delivery-orchestrator" not in single_rec.skills
+
+
+def test_recommend_does_not_auto_select_explainer_video_without_hints(tmp_path: Path) -> None:
+    target = make_target(tmp_path, "docs-and-readme-repo")
+    write_files(
+        target,
+        {
+            "README.md": "# Projeto de Exemplo\n",
+            "docs/architecture.md": "# Arquitetura\n",
+            "pyproject.toml": '[project]\nname = "sample-lib"\nversion = "0.1.0"\n',
+        },
+    )
+
+    rec = catalog.inspect_target(REPO_ROOT, target)
+
+    assert "explainer-video" not in rec.skills
+    assert "explainer-video" not in rec.reasons

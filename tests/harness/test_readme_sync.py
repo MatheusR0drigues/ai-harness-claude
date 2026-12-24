@@ -64,9 +64,9 @@ def test_catalog_skill_counts_and_web_ui_sync() -> None:
     assert "Claude Code" in plugin_manifest["description"]
 
     catalog_doc = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
-    assert "## Skills do Catálogo (`49` em `plugin/skills/`)" in catalog_doc
+    assert "## Skills do Catálogo (`50` em `plugin/skills/`)" in catalog_doc
     assert "### Regime `constellation` (`24`, vinculadas a packs)" in catalog_doc
-    assert "### Regime `standalone` (`15`, avulsas via `--skills`)" in catalog_doc
+    assert "### Regime `standalone` (`16`, avulsas via `--skills`)" in catalog_doc
 
     web_ui_catalog_row = next(
         (line for line in catalog_doc.splitlines() if line.startswith("| `web-ui` |")), ""
@@ -146,8 +146,8 @@ def test_catalog_skill_counts_and_web_ui_sync() -> None:
         assert "`gh (opcional)`" in req_row
         assert "`terraform (opcional)`" in req_row
 
-    assert "49 skills" in README
-    assert "plugin/skills/` (49)" in README
+    assert "50 skills" in README
+    assert "plugin/skills/` (50)" in README
     web_ui_readme_row = next(
         (line for line in README.splitlines() if line.startswith("| `web-ui` |")), ""
     )
@@ -189,7 +189,7 @@ def test_readme_and_install_guide_document_dotdir_consumer_and_source_layout() -
 
 
 def test_catalog_skill_counts_and_five_core_agents_sync() -> None:
-    """Requisito 7.2: manifestos e docs sincronizados com 49 skills e 5 subagentes core."""
+    """Requisito 7.2: manifestos e docs sincronizados com 50 skills e 5 subagentes core."""
     retired = (
         "azure-architect",
         "claude-architect",
@@ -216,15 +216,15 @@ def test_catalog_skill_counts_and_five_core_agents_sync() -> None:
         assert name not in README
 
     catalog_doc = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
-    assert "## Skills do Catálogo (`49` em `plugin/skills/`)" in catalog_doc
+    assert "## Skills do Catálogo (`50` em `plugin/skills/`)" in catalog_doc
     assert "### Regime `constellation` (`24`, vinculadas a packs)" in catalog_doc
-    assert "### Regime `standalone` (`15`, avulsas via `--skills`)" in catalog_doc
+    assert "### Regime `standalone` (`16`, avulsas via `--skills`)" in catalog_doc
     assert "`5` subagentes core" in catalog_doc
     for name in retired:
         assert name not in catalog_doc
 
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    assert "49 skills" in contributing
+    assert "50 skills" in contributing
     assert "5 subagentes" in contributing
     assert "GLOBAL_AGENT_NAMES caso adicione" not in contributing
     for name in retired:
