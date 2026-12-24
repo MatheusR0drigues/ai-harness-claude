@@ -1,6 +1,6 @@
 # ai-harness
 
-Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.20.1** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
+Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.21.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
 
 O `ai-harness` transforma qualquer repositório em um ambiente seguro e verificável para agentes: regras universais em PT-BR, skills de workflow, subagentes nativos, hooks de ciclo de vida, guardas de segurança em tempo real e gates determinísticos. A partir da v0.4.0, tudo isso é projetado **dentro do próprio repositório** por um único comando (`cli.py init`), sem depender de instalação global ([ADR-0038](docs/adr/0038-standalone-kit-and-opensource-packaging.md)).
 
@@ -8,6 +8,12 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 > Em runtime, todos os scripts do harness (`scripts/harness/`, `plugin/scripts/` e `harness/packs/`) dependem apenas da biblioteca padrão do Python (`>= 3.11`, `[project] dependencies = []`). Ferramentas como `pytest`, `ruff` e `pyright` são usadas apenas no desenvolvimento do próprio `ai-harness` via `uv`.
 
 ---
+
+## O que mudou na v0.21.0
+
+- **Aposentadoria do exportador, dialeto e transporte OpenBot ([ADR-0066](docs/adr/0066-retire-openbot-exporter.md)):**
+  - **Remoção *breaking* da superfície exclusiva OpenBot:** removidos export_openbot.py, _openbot_templates.py, openbot_dialect.py, sync-openbot.yml, o job `sync-openbot` de `.github/workflows/sync-mirrors.yml`, a opção `--dialect openbot` de `install.py`, o transporte `--transport openbot` de [plugin/scripts/spec_sync.py](plugin/scripts/spec_sync.py) e os testes/menções exclusivos em skills ativas, mantendo apenas os dialetos `claude` e `claude` e o espelho `sync-claude.yml`.
+  - **Preservação dos recursos canônicos da [ADR-0028](docs/adr/0028-openbot-phase2-external-mode-and-portability.md):** mantidos `verify-app` (com testes migrados para `tests/harness/test_rule_content.py`), `pr-via-rest-api`, modo externo (`--repo-root` / `--config`), `check_secrets.py --diff`, o pack `bi-pbip`, as ADRs históricas (com [ADR-0027](docs/adr/0027-openbot-hookless-ci-and-dag-workflows.md) marcada `Superseded by ADR-0066`) e a limpeza legada de `dag_runner.py` em `scripts/harness/init.py`.
 
 ## O que mudou na v0.20.1
 

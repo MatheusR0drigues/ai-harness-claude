@@ -4,6 +4,21 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.21.0] - 2026-12-23
+
+### Adicionado
+
+- **Registro arquitetural da aposentadoria do OpenBot ([ADR-0066](docs/adr/0066-retire-openbot-exporter.md)):** documenta a conclusão do desacoplamento no consumidor `openbot-devinato` (PR `#12`), a remoção integral da superfície exclusiva OpenBot, a preservação dos recursos canônicos da `ADR-0028` e as ações manuais pós-merge (arquivamento de `MatheusR0drigues/ai-harness-openbot` e revogação de `OPENBOT_SYNC_SSH_KEY`/`OPENBOT_SYNC_REPO`).
+
+### Alterado
+
+- **Simplificação para 2 dialetos e 1 espelho CI:** marca `ADR-0027` (`docs/adr/0027-openbot-hookless-ci-and-dag-workflows.md`) como `Superseded by ADR-0066`; atualiza `.github/workflows/sync-mirrors.yml` (mantendo apenas `source-gate` e `sync-claude`), `tools/export_claude.py`, `harness/packs/release-craft/scripts/check_changelog.py`, `INSTALL_WITH_AGENT.md`, `README.md` e `tests/harness/test_rule_content.py` (migrando os testes contratuais de `plugin/skills/verify-app/SKILL.md`), preservando `plugin/skills/pr-via-rest-api/` e `"dag_runner.py"` em `EXTRA_LEGACY_RUNTIME_SCRIPTS` de `scripts/harness/init.py`.
+- **Bump sincronizado para `0.21.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py` e `CHANGELOG.md`, com refresh sancionado de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)) e mantendo `scripts/harness/cli.py` intocado ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)).
+
+### Removido
+
+- **Remoção *breaking* do exportador, dialeto, workflow e transporte OpenBot:** exclui export_openbot.py, _openbot_templates.py, openbot_dialect.py, sync-openbot.yml, o job `sync-openbot`, as suítes exclusivas test_export_openbot.py e test_openbot_dialect_and_dag.py, a opção `--dialect openbot` em `tools/install.py` (`DIALECTS = ("claude", "claude")`), o transporte `--transport openbot` / `_dispatch_openbot` em `plugin/scripts/spec_sync.py` (`SUPPORTED_TRANSPORTS = ("claude", "claude")`) e menções OpenBot em `plugin/skills/cross-repo-handoff/SKILL.md` e `plugin/skills/git-worktree-flow/SKILL.md`.
+
 ## [0.20.1] - 2026-12-23
 
 ### Corrigido

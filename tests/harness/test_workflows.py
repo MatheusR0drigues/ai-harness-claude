@@ -1,7 +1,7 @@
 """Static security checks of the repository's GitHub Actions workflows (stdlib text checks).
 
-- only the declared `ci.yml`, `sync-claude.yml`, `sync-mirrors.yml`, and `sync-openbot.yml`
-  workflows exist (ADR-0012, ADR-0017, ADR-0027, ADR-0055);
+- only the declared `ci.yml`, `sync-claude.yml`, and `sync-mirrors.yml` workflows exist
+  (ADR-0012, ADR-0017, ADR-0055, ADR-0066);
 - every external `uses:` is pinned to a full 40-hex commit SHA (local reusable workflows are
   restricted to `./.github/workflows/<name>.yml`);
 - every workflow declares top-level read-only `permissions:`;

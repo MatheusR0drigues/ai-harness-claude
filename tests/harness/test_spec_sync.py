@@ -1973,28 +1973,6 @@ def test_resume_hint_outputs_supported_transports(
         assert "[UNTRUSTED-LEDGER-DATA]" in out
         assert chr(0x202E) not in out
 
-    if "openbot" in mod.SUPPORTED_TRANSPORTS:
-        code = mod.main(
-            [
-                "resume-hint",
-                "--correlation-id",
-                "resume-01",
-                "--transport",
-                "openbot",
-                "--state-dir",
-                str(state_dir),
-            ],
-            deps=_make_deps(mod, clock),
-        )
-        out = capsys.readouterr().out
-        assert code == 0
-        payload = json.loads(out)
-        assert payload["correlation_id"] == "resume-01"
-        assert payload["mode"] == "cross-repo"
-        assert payload["global_status"] == "PRODUCER_READY"
-        assert isinstance(payload["pending"], list)
-        assert payload["next_action"]
-
     # Default transport always works without network.
     default_code = mod.main(
         [
@@ -2020,9 +1998,7 @@ def test_dispatch_local_supported_transports_and_dry_run(
     assert _init_producer(mod, state_dir, correlation_id="disp-local", clock=clock) == 0
     capsys.readouterr()
 
-    for transport in ("claude", "openbot"):
-        if transport not in mod.SUPPORTED_TRANSPORTS:
-            continue
+    if "claude" in mod.SUPPORTED_TRANSPORTS:
         for extra_flags in ([], ["--dry-run"]):
             code = mod.main(
                 [
@@ -2032,7 +2008,7 @@ def test_dispatch_local_supported_transports_and_dry_run(
                     "--target-repo",
                     "acme/public-storefront",
                     "--transport",
-                    transport,
+                    "claude",
                     "--handoff-path",
                     "specs/orders-v2/handoff-storefront.md",
                     *extra_flags,
@@ -2045,6 +2021,55 @@ def test_dispatch_local_supported_transports_and_dry_run(
             assert code == 0
             assert "disp-local" in out
             assert "acme/public-storefront" in out
+
+
+def test_openbot_transport_rejected(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mod = _load_spec_sync()
+    assert "openbot" not in mod.SUPPORTED_TRANSPORTS
+    if mod.DEFAULT_TRANSPORT != "claude":
+        assert mod.SUPPORTED_TRANSPORTS == (mod.DEFAULT_TRANSPORT, "claude")
+    else:
+        assert mod.SUPPORTED_TRANSPORTS == ("claude",)
+
+    clock = _FakeClock()
+    state_dir = tmp_path / "state"
+    assert _init_producer(mod, state_dir, correlation_id="no-openbot", clock=clock) == 0
+    capsys.readouterr()
+
+    disp_code = mod.main(
+        [
+            "dispatch",
+            "--correlation-id",
+            "no-openbot",
+            "--target-repo",
+            "acme/public-storefront",
+            "--transport",
+            "openbot",
+            "--state-dir",
+            str(state_dir),
+        ],
+        deps=_make_deps(mod, clock),
+    )
+    assert disp_code != 0
+    capsys.readouterr()
+
+    hint_code = mod.main(
+        [
+            "resume-hint",
+            "--correlation-id",
+            "no-openbot",
+            "--transport",
+            "openbot",
+            "--state-dir",
+            str(state_dir),
+        ],
+        deps=_make_deps(mod, clock),
+    )
+    assert hint_code != 0
+    capsys.readouterr()
 
 
 def test_delimiter_breakout_neutralized_and_control_chars_rejected_in_single_line_fields(
@@ -2622,7 +2647,7 @@ def test_spec_meta_autofills_and_cli_flags_override(
     # dispatch autofills correlation_id and handoff_path from --spec-meta, and allows override.
     extra_dispatch = (
         ["--endpoint", "http://127.0.0.1:41234", "--project-id", "proj-meta-01"]
-        if mod.DEFAULT_TRANSPORT not in {"claude", "openbot"}
+        if mod.DEFAULT_TRANSPORT != "claude"
         else []
     )
 

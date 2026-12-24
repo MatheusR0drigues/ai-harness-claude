@@ -223,14 +223,6 @@ def _collect_manifest_versions(root_resolved: Path) -> tuple[dict[str, str], lis
             if match:
                 versions[f"tools/_claude_templates.py:{const_name}"] = match.group(1).strip()
 
-    openbot_text, err = _safe_read_text(root_resolved, "tools/export_openbot.py")
-    if err:
-        errors.append(err)
-    elif openbot_text is not None:
-        match = _TEMPLATE_CONST_VER_RE["PLUGIN_MANIFEST_JSON"].search(openbot_text)
-        if match:
-            versions["tools/export_openbot.py:PLUGIN_MANIFEST_JSON"] = match.group(1).strip()
-
     return versions, errors
 
 

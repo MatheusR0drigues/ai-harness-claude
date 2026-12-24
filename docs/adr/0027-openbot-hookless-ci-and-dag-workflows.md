@@ -1,7 +1,7 @@
 # ADR-0027: Exportador Unidirecional, Dialeto Hookless CI-First e Workflows DAG para OpenBot
 
 - Date: 2026-11-23
-- Status: Accepted
+- Status: Superseded by ADR-0066
 
 ## Context
 

@@ -1,7 +1,7 @@
 """The canonical README tracks the kit: every pack, every required guard and the kit version.
 
-The Claude and OpenBot READMEs are derived from this file by the exporters, so a stale canonical
-README propagates to every variant.
+The Claude README is derived from this file by the exporter, so a stale canonical
+README propagates to the Claude variant.
 """
 
 from __future__ import annotations

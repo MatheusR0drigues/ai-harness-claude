@@ -186,9 +186,6 @@ def _write_versioned_repo(
         f'PLUGIN_MANIFEST_JSON = \'{{\\n  "version": "{version}"\\n}}\'\n',
         encoding="utf-8",
     )
-    (root / "tools" / "export_openbot.py").write_text(
-        f'PLUGIN_MANIFEST_JSON = \'{{\\n  "version": "{version}"\\n}}\'\n', encoding="utf-8"
-    )
 
 
 def _fake_git(

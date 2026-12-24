@@ -1663,6 +1663,9 @@ def test_cross_repo_handoff_documents_full_spec_sync_protocol() -> None:
     assert missing_terms(text, required) == [], (
         "cross-repo-handoff/SKILL.md missing spec_sync protocol terms"
     )
+    lowered = text.lower()
+    assert "openbot" not in lowered
+    assert "spec_dag_runner" not in lowered
 
 
 def test_git_worktree_flow_documents_coordinated_pr_closeout() -> None:
@@ -1678,6 +1681,9 @@ def test_git_worktree_flow_documents_coordinated_pr_closeout() -> None:
     assert missing_terms(text, required) == [], (
         "git-worktree-flow/SKILL.md missing coordinated PR closeout terms"
     )
+    lowered = text.lower()
+    assert "openbot" not in lowered
+    assert "spec_dag_runner" not in lowered
 
 
 def test_frontend_visual_craft_skill_structure_and_pillars() -> None:
@@ -2597,3 +2603,45 @@ def test_consumer_templates_and_setup_reference_dotdir() -> None:
         )
         == []
     )
+
+
+def test_verify_app_skill_frontmatter_and_five_stages() -> None:
+    verify_app_skill = PLUGIN / "skills" / "verify-app" / "SKILL.md"
+    assert verify_app_skill.is_file(), f"missing {verify_app_skill}"
+    text = verify_app_skill.read_text(encoding="utf-8")
+    meta = check_structure.parse_front_matter(text)
+    problems = check_structure.yaml_problems(text)
+    lowered = text.lower()
+
+    assert meta is not None
+    assert problems == []
+    assert meta.get("name") == "verify-app"
+    description = meta.get("description", "")
+    assert 30 <= len(description) <= 1024
+
+    assert "control-glass" in lowered
+    assert "porta" in lowered and "isolada" in lowered
+    assert ("saúde" in lowered or "health" in lowered) and ("http" in lowered or "tcp" in lowered)
+    assert "mapa" in lowered and "docs/context/" in lowered
+    assert "browser" in lowered and ("screenshot" in lowered or "evidência" in lowered)
+    assert "encerrar" in lowered and "processo" in lowered
+
+
+def test_verify_app_skill_strict_verdicts_and_blocked_contract() -> None:
+    verify_app_skill = PLUGIN / "skills" / "verify-app" / "SKILL.md"
+    assert verify_app_skill.is_file(), f"missing {verify_app_skill}"
+    text = verify_app_skill.read_text(encoding="utf-8")
+    lowered = text.lower()
+
+    assert "VEREDITO: PASS" in text
+    assert "VEREDITO: FAIL" in text
+    assert "VEREDITO: BLOCKED" in text
+    assert "credencial" in lowered
+    assert "ambiente" in lowered
+    assert "seletor" in lowered
+    assert "proibido" in lowered or "jamais" in lowered or "nunca" in lowered
+    assert "llm01" in lowered
+    assert "llm02" in lowered
+    assert "dom" in lowered and "console" in lowered and "rede" in lowered
+    assert "não confiável" in lowered
+    assert "pii" in lowered and "screenshot" in lowered
