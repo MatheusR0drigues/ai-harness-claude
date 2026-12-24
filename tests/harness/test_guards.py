@@ -14,11 +14,12 @@ import tomllib
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 
+import config
 import guards
 import hook
 import payload
 import pytest
-from config_fixtures import write_core
+from config_fixtures import write_core, write_pack
 from payload import Event
 
 ROOT = guards.REPO_ROOT
@@ -2727,3 +2728,74 @@ def test_guards_keep_defensive_protection_on_legacy_paths(tmp_path: Path) -> Non
     ):
         raw = envelope("run_command", {"CommandLine": cmd, "Cwd": str(tmp_path)}, tmp_path)
         assert _evaluate_dotdir_guards(raw, tmp_path)
+
+
+def test_safe_secret_settings_caches_by_mtime_size_and_invalidates_on_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_core(tmp_path)
+    pack_toml = write_pack(tmp_path, "python")
+    cfg_path = tmp_path / "harness.toml"
+    cfg_path.write_text(
+        '[project]\nname = "demo"\n[packs]\nenabled = ["python"]\n'
+        '[secrets]\nsafe_values = ["SAFE_ONE"]\n',
+        encoding="utf-8",
+    )
+
+    calls = 0
+    real_load = config.load
+
+    def spy_load(
+        path: Path | None = None, *, harness_root: Path | None = None
+    ) -> config.HarnessConfig:
+        nonlocal calls
+        calls += 1
+        return real_load(path, harness_root=harness_root)
+
+    monkeypatch.setattr(guards.config, "load", spy_load)
+
+    first = guards._safe_secret_settings(cfg_path)  # pyright: ignore[reportPrivateUsage]  # Req 3.6: test cache directly
+    second = guards._safe_secret_settings(cfg_path)  # pyright: ignore[reportPrivateUsage]  # Req 3.6: test cache directly
+    assert first == second
+    assert first[2] == ("SAFE_ONE",)
+    assert calls == 1
+
+    # Editing harness.toml (size + mtime) invalidates cache.
+    prev_mtime = cfg_path.stat().st_mtime_ns
+    cfg_path.write_text(
+        '[project]\nname = "demo"\n[packs]\nenabled = ["python"]\n'
+        '[secrets]\nsafe_values = ["SAFE_ONE", "SAFE_TWO_LONGER"]\n',
+        encoding="utf-8",
+    )
+    os.utime(cfg_path, ns=(prev_mtime + 2_000_000, prev_mtime + 2_000_000))
+    third = guards._safe_secret_settings(cfg_path)  # pyright: ignore[reportPrivateUsage]  # Req 3.6: test cache directly
+    assert third[2] == ("SAFE_ONE", "SAFE_TWO_LONGER")
+    assert calls == 2
+
+    # Editing enabled pack.toml (size + mtime) also invalidates cache.
+    pack_mtime = pack_toml.stat().st_mtime_ns
+    pack_toml.write_text(
+        '[pack]\nname = "python"\ndescription = "Pacote de teste python atualizado."\n',
+        encoding="utf-8",
+    )
+    os.utime(pack_toml, ns=(pack_mtime + 2_000_000, pack_mtime + 2_000_000))
+    fourth = guards._safe_secret_settings(cfg_path)  # pyright: ignore[reportPrivateUsage]  # Req 3.6: test cache directly
+    assert fourth[2] == ("SAFE_ONE", "SAFE_TWO_LONGER")
+    assert calls == 3
+
+    # ConfigError is not cached: invalid config falls back safely, and recovery reloads.
+    cfg_path.write_text("[secrets\nbroken", encoding="utf-8")
+    os.utime(cfg_path, ns=(prev_mtime + 4_000_000, prev_mtime + 4_000_000))
+    invalid = guards._safe_secret_settings(cfg_path)  # pyright: ignore[reportPrivateUsage]  # Req 3.6: test cache directly
+    assert invalid == ((), (), (), ())
+    assert calls == 4
+
+    cfg_path.write_text(
+        '[project]\nname = "demo"\n[packs]\nenabled = ["python"]\n'
+        '[secrets]\nsafe_values = ["SAFE_ONE", "SAFE_TWO_LONGER"]\n',
+        encoding="utf-8",
+    )
+    os.utime(cfg_path, ns=(prev_mtime + 6_000_000, prev_mtime + 6_000_000))
+    recovered = guards._safe_secret_settings(cfg_path)  # pyright: ignore[reportPrivateUsage]  # Req 3.6: test cache directly
+    assert recovered[2] == ("SAFE_ONE", "SAFE_TWO_LONGER")
+    assert calls == 5

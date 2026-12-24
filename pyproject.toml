@@ -1,6 +1,6 @@
 [project]
 name = "ai-harness"
-version = "0.19.2"
+version = "0.20.0"
 description = "Claude Code engineering harness (derived from ai-harness)"
 requires-python = ">=3.11"
 dependencies = []
@@ -52,3 +52,7 @@ pythonpath = [
     "tests/harness",
 ]
 addopts = "-q"
+tmp_path_retention_policy = "failed"
+markers = [
+    "integration: E2E tests with nested verify.py or pytest invocations",
+]

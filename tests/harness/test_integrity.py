@@ -3,7 +3,9 @@
 import importlib.util
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import cli
 import guards
@@ -185,6 +187,70 @@ def test_recover_rejects_valid_and_corrupt_concurrent_journals(tmp_path: Path) -
 
     assert not recovered
     assert target.read_text(encoding="utf-8") == "MISSING_NAME\n"
+
+
+def test_recover_ignores_corrupt_or_expired_journal_from_other_repo(tmp_path: Path) -> None:
+    root, state = tmp_path / "repo", tmp_path / "state"
+    other_repo = tmp_path / "other-repo"
+    target = critical_file(root)
+    other_target = critical_file(other_repo)
+    cli.prepare_integrity_snapshot(
+        (str(other_target),), "other-corrupt", other_repo, state, now=100.0
+    )
+    cli.prepare_integrity_snapshot(
+        (str(other_target),), "other-expired", other_repo, state, now=10.0
+    )
+    corrupt = [path for path in state.glob("integrity-*.json") if "other-corrupt" in path.name][0]
+    corrupt.write_text("{broken", encoding="utf-8")
+    cli.prepare_integrity_snapshot((str(target),), "session", root, state, now=100.0)
+    target.write_text("MISSING_NAME\n", encoding="utf-8")
+    error = import_failure(target)
+
+    recovered, message = cli.recover_integrity_snapshot(
+        error, root, state, now=101.0, import_fn=no_import
+    )
+
+    assert recovered, message
+    assert target.read_text(encoding="utf-8") == "VALUE = 1\n"
+
+
+def test_recover_ignores_and_prunes_expired_journal_from_other_session(tmp_path: Path) -> None:
+    root, state = tmp_path / "repo", tmp_path / "state"
+    target = critical_file(root)
+    cli.prepare_integrity_snapshot((str(target),), "session-old", root, state, now=10.0)
+    cli.prepare_integrity_snapshot((str(target),), "session-new", root, state, now=100.0)
+    target.write_text("MISSING_NAME\n", encoding="utf-8")
+    error = import_failure(target)
+
+    recovered, message = cli.recover_integrity_snapshot(
+        error, root, state, now=101.0, import_fn=no_import
+    )
+
+    assert recovered, message
+    assert target.read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert not list(state.glob("integrity-*.json"))
+
+
+def test_recover_disambiguates_when_session_id_matches_uniquely(tmp_path: Path) -> None:
+    root, state = tmp_path / "repo", tmp_path / "state"
+    target = critical_file(root)
+    cli.prepare_integrity_snapshot((str(target),), "session-a", root, state, now=100.0)
+    cli.prepare_integrity_snapshot((str(target),), "session-b", root, state, now=100.0)
+    target.write_text("MISSING_NAME\n", encoding="utf-8")
+    error = import_failure(target)
+
+    ambiguous_ok, _ = cli.recover_integrity_snapshot(
+        error, root, state, now=101.0, import_fn=no_import
+    )
+    assert not ambiguous_ok
+
+    recover_with_session = cast(Callable[..., tuple[bool, str]], cli.recover_integrity_snapshot)
+    recovered, message = recover_with_session(
+        error, root, state, now=101.0, import_fn=no_import, session_id="session-a"
+    )
+
+    assert recovered, message
+    assert target.read_text(encoding="utf-8") == "VALUE = 1\n"
 
 
 def test_recover_reports_a_restore_that_still_cannot_import(tmp_path: Path) -> None:

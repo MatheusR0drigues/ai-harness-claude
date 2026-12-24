@@ -2,8 +2,10 @@
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import types
 from collections.abc import Sequence
 from pathlib import Path
@@ -44,15 +46,22 @@ def simulate_python_310(monkeypatch: pytest.MonkeyPatch) -> None:
 def run_cli(
     args: Sequence[str], stdin: str, cwd: Path = ROOT, script: Sequence[str] = (str(CLI),)
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, *script, *args],
-        input=stdin,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-        cwd=cwd,
-    )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        env = dict(os.environ)
+        env["TMP"] = tmp_dir
+        env["TEMP"] = tmp_dir
+        env["TMPDIR"] = tmp_dir
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run(
+            [sys.executable, *script, *args],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+            check=False,
+            cwd=cwd,
+        )
 
 
 def test_supported_version_passes() -> None:

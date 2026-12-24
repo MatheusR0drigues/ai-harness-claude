@@ -4,6 +4,22 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.20.0] - 2026-12-23
+
+### Adicionado
+
+- **Governança e isolamento de concorrência em `/swarm` ([ADR-0065](docs/adr/0065-harness-performance-hooks-and-concurrency-isolation.md)):** adiciona `docs/adr/0065-harness-performance-hooks-and-concurrency-isolation.md`, lockfile atômico por worktree `STATE_DIR/verify-<repo_sha16>.lock` (`O_CREAT | O_EXCL`, TTL `300 s`, detecção de PID vivo cross-platform e timeout `60 s` *fail-closed*) em `scripts/harness/hook.py:fast_verify`, além de `tests/harness/conftest.py` (com `exported_claude_repo` em escopo de sessão, `isolated_env`, `copy_tree_clean` e `rmtree_readonly` para teardown no Windows) e `tests/harness/test_pytest_hygiene.py`.
+
+### Alterado
+
+- **Paralelização determinística, `.venv` direta e inventário compartilhado (`verify.py` e sensores `stdlib`):** `scripts/harness/verify.py` passa a suportar `--jobs N` / `HARNESS_VERIFY_JOBS` (padrão `min(4, os.cpu_count() or 1)`), despacho direto de executáveis em `.venv` com fallback `_fallback_uv_command`, herança de `PYTHONDONTWRITEBYTECODE` e criação/limpeza em `finally:` do inventário compartilhado anti-spoofing `AI_HARNESS_FILE_INVENTORY` `v1` consumido por `check_secrets.py` (espelho byte-idêntico em `plugin/scripts/check_secrets.py`), `check_untrusted.py` e `check_code_risks.py`; `check_structure.py` memoiza `_sha256_token` e consolida caminhadas em `plugin/` e `harness/packs/`; `check_test_determinism.py` deriva raízes estáticas de `[determinism] include` e poda caches `.pytest_cache`/`.ruff_cache`/`.mypy_cache`; `guards.py` armazena em cache `_safe_secret_settings` por `(mtime_ns, size)`.
+- **Latência de hooks, suíte `pytest` e isolamento na recuperação de integridade:** `scripts/harness/hook.py` passa a importar `guards` sob demanda (PEP 562 `__getattr__`) e resolve `resolve_stop_root` preguiçosamente com fast-path zero-git; `pyproject.toml` configura `tmp_path_retention_policy = "failed"` e o marcador `integration` para testes E2E aninhados, eliminando duplicações em `test_export_openbot.py` e `test_export_claude.py` e convertendo loops repetitivos de `test_issue_39`/`test_issue_41` para chamadas in-process; `scripts/harness/cli.py` isola `recover_integrity_snapshot` por `_repo_hash(root)` e limpa journals bem-formados expirados de outras sessões mantendo recusa *fail-closed* (aplicação humana per [ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)).
+- **Bump sincronizado para `0.20.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py` e `CHANGELOG.md`, com atualização humana de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
+### Removido
+
+- **Grupos `no-op` `PreInvocation` e `PostInvocation` do kit Claude Code:** removidos `harness-pre-invocation` e `harness-post-invocation` de `harness/templates/settings.claude.json`, `.claude/settings.json`, `dialect.TEMPLATE_GROUPS` e `dialect.RENDERED_EVENTS` (`scripts/harness/dialect.py`), mantendo ambos válidos em `dialect.KNOWN_EVENTS` (e `handle_invocation` em `hook.py`) para hooks de terceiros e preservando `"matcher": ""` em `PreToolUse` e `PostToolUse`.
+
 ## [0.19.2] - 2026-12-23
 
 ### Corrigido
