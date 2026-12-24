@@ -617,8 +617,9 @@ def _check_entry(
                 command, event, entry.matcher, entry_label, cli_rel=cli_rel
             )
             command_errors += call_errors
-            if cli_rel not in normalized_cmd or (
-                not command_errors and not expected_command.fullmatch(command.strip(" "))
+            if event in HOOK_EVENTS and (
+                cli_rel not in normalized_cmd
+                or (not command_errors and not expected_command.fullmatch(command.strip(" ")))
             ):
                 migrate_hint = (
                     f"; run `python {cli_rel} init --force` to migrate"

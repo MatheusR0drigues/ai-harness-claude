@@ -4,6 +4,17 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.20.1] - 2026-12-23
+
+### Corrigido
+
+- **Remoção automática de grupos de invocação aposentados em `cli.py init --force`:** `scripts/harness/dialect.py` adiciona `RETIRED_TEMPLATE_GROUPS` (`harness-pre-invocation` e `harness-post-invocation`, aposentados pela [ADR-0065](docs/adr/0065-harness-performance-hooks-and-concurrency-isolation.md)) em `_is_kit_group()`, fazendo com que `kit_items()` e `strip_kit()` removam automaticamente esses grupos legados em consumidores `.harness/` (`v0.18–v0.19`) e legados (`<= v0.17`) durante `cli.py init --force`, mantendo preservados grupos de terceiros em `PreInvocation`/`PostInvocation` e detectando reinjeção em `check_tamper.py`.
+- **Proteção contra `KeyError` em `scripts/harness/check_structure.py`:** `_check_entry()` verifica `event in HOOK_EVENTS` antes de formatar a mensagem de comando exato, evitando `KeyError: 'PreInvocation'` quando um repositório ainda possui chamada legada ao `cli.py` sob evento não renderizado.
+
+### Alterado
+
+- **Bump sincronizado para `0.20.1`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py`, `tools/export_openbot.py` e `CHANGELOG.md`, com atualização humana de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.20.0] - 2026-12-23
 
 ### Adicionado
