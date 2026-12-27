@@ -44,6 +44,13 @@ PYTHON = (".py", ".pyi")
 NOTEBOOK = ".ipynb"
 WEB = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")
 SECRET_WORDS = r"token|secret|password|passwd|key|nonce|salt|otp|session|csrf"
+_PII_STEM = r"(?:cpf|cnpj|cep|ssn|phone|telefone|celular)"
+_PII_CAMEL = r"(?:Cpf|Cnpj|Cep|Ssn|Phone|Telefone|Celular|CPF|CNPJ|CEP|SSN)"
+PII_IDENTIFIER = (
+    rf"(?:(?<![A-Za-z])(?i:{_PII_STEM})(?:(?![A-Za-z])|(?=[A-Z]))"
+    rf"|(?<=[a-z]){_PII_CAMEL}(?:(?![A-Za-z])|(?=[A-Z])))"
+)
+KEYED_HASH_SAFE = re.compile(r"(?i)\b(?:hmac|createhmac|hkdf)\b")
 # Real SQL grammar, not a bare keyword: `delete it and re-run ...` in a message is not a query.
 SQL_STATEMENT = (
     r"(?:select\b[^\"'`]*\bfrom|insert\s+into|update\b[^\"'`]*\bset|delete\s+from|merge\s+into)"
@@ -154,14 +161,43 @@ RULES: tuple[CodeRule, ...] = (
     ),
     CodeRule("dom-injection", re.compile(r"\.(?:innerHTML|outerHTML)\s*="), WEB),
     CodeRule("dom-injection", re.compile(r"\bdangerouslySetInnerHTML\b"), WEB),
+    CodeRule(
+        "unkeyed-pii-hash",
+        re.compile(
+            rf"^(?=.*{PII_IDENTIFIER})"
+            rf"(?=.*(?i:\bhashlib\.(?:sha256|sha512|sha384|sha1|md5|new)\s*\()).*$"
+        ),
+        PYTHON,
+        absent=KEYED_HASH_SAFE,
+    ),
+    CodeRule(
+        "unkeyed-pii-hash",
+        re.compile(
+            rf"^(?=.*{PII_IDENTIFIER})"
+            rf"(?=.*(?i:\bcreateHash\s*\(\s*[\"'`](?:sha256|sha512|sha384|sha1|md5)[\"'`])).*$"
+        ),
+        WEB,
+        absent=KEYED_HASH_SAFE,
+    ),
+    CodeRule(
+        "deprecated-fpe-mode",
+        re.compile(r"(?i)(?<!#)\b(?:ff[3]cipher|ff[3][-_]1|aes[-_]ff[3]|fpe[-_]ff[3]|ff[3])\b"),
+        PYTHON + WEB,
+    ),
 )
 
 HINT = (
     "Fix the pattern, do not silence it: parameterize the query, pass an argument list instead of "
     "a command string, parse instead of evaluating, use a safe loader, take randomness from a "
-    "cryptographic source, hash with SHA-256 or stronger, keep TLS verification on, and set a "
-    f"timeout on every network call. For a proven false positive, append `{ALLOW_MARKER}` (in a "
-    "comment) to that line."
+    "cryptographic source, hash with SHA-256 or stronger, replace unkeyed hashes on low-entropy "
+    "PII with HMAC-SHA256 or HKDF using a secret key loaded from a vault or environment variable "
+    "outside the code, migrate away from deprecated FPE modes ("
+    "FF"
+    "3 / "
+    "FF"
+    "3-1 were withdrawn in NIST SP 800-38G Rev. 1 (2PD, Feb 2025)) to FF1 or vault/AEAD "
+    "tokenization, keep TLS verification on, and set a timeout on every network call. For a proven "
+    f"false positive, append `{ALLOW_MARKER}` (in a comment) to that line."
 )
 
 

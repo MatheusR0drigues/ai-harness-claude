@@ -1,6 +1,6 @@
 # ai-harness
 
-Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.22.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
+Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.23.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
 
 O `ai-harness` transforma qualquer repositório em um ambiente seguro e verificável para agentes: regras universais em PT-BR, skills de workflow, subagentes nativos, hooks de ciclo de vida, guardas de segurança em tempo real e gates determinísticos. A partir da v0.4.0, tudo isso é projetado **dentro do próprio repositório** por um único comando (`cli.py init`), sem depender de instalação global ([ADR-0038](docs/adr/0038-standalone-kit-and-opensource-packaging.md)).
 
@@ -8,6 +8,13 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 > Em runtime, todos os scripts do harness (`scripts/harness/`, `plugin/scripts/` e `harness/packs/`) dependem apenas da biblioteca padrão do Python (`>= 3.11`, `[project] dependencies = []`). Ferramentas como `pytest`, `ruff` e `pyright` são usadas apenas no desenvolvimento do próprio `ai-harness` via `uv`.
 
 ---
+
+## O que mudou na v0.23.0
+
+- **Pack `databricks` (`16` packs), evolução Data & AI-First 2026 e multi-glob ([ADR-0068](docs/adr/0068-databricks-data-ai-first.md)):** adiciona o 16º pack `databricks` com o gate `stdlib-only` `dabs-sanity` (`check_dabs_sanity.py`), evolui `spark-antipatterns` para `.py`/Databricks Source/`.ipynb`/`.sql`, cria o gate `data-contracts-sanity` (`check_data_contracts.py` para ODCS v3.x e contratos híbridos), estende `requires_glob` em `verify.py` para padrões separados por vírgula e atualiza `8` skills + `2` regras acopladas de dados/MCP/RAG/setup.
+- **Code Gardening neuro-simbólico, integridade de testes e agentes em CI ([ADR-0069](docs/adr/0069-code-gardening-and-test-integrity.md)):** adiciona a skill `standalone` `code-gardening`, o sensor `py-test-integrity` (`check_test_integrity.py`) contra sabotagem de testes (`skip`/`noqa`/`type: ignore` sem motivo, regressão de contagem e *Tests as Data* opt-in via `[test_integrity]`), e as regras `AGENT-CI-001`..`AGENT-CI-004` em `check_github_workflows.py` para workflows com agentes autônomos e FinOps (*Zero-Audit Skip*, tetos de turns/budget/timeout).
+- **Skill `ai-first-pipelines` e sensor `check_ai_query_guard.py` ([ADR-0070](docs/adr/0070-ai-first-pipelines.md)):** adiciona a skill `standalone` `ai-first-pipelines` (arquitetura *Functional Core / Imperative Shell*, inferência em lote Databricks `ai_query`, FinOps pré-voo *fail-closed*, WAP e `OWASP LLM/ASI`) e o verificador estático `stdlib-only` `scripts/harness/check_ai_query_guard.py`.
+- **Endurecimento de privacidade, MCP e FinOps de contexto ([ADR-0071](docs/adr/0071-privacy-context-and-mcp-hardening.md)):** adiciona `unkeyed-pii-hash` e `deprecated-fpe-mode` (`FF3`/`FF3-1`) em `check_code_risks.py`, diretivas de pseudonimização tipada (`<PERSON_1>`), risco `Vec2Text`, *hash pinning* SHA-256 do catálogo de ferramentas MCP, *URL Mode Elicitation* (`SEP-1036`), Regra da Polaridade e estabilidade de *Prompt Caching*, além de travas determinísticas `< 24000` bytes em `CLAUDE.md`/`CLAUDE.md` e validação estrita de `globs:`/`paths:` em `check_structure.py` e no exportador Claude, sincronizando o catálogo para **`16` packs** e **`52` skills** (`18` `standalone`).
 
 ## O que mudou na v0.22.0
 
@@ -119,7 +126,7 @@ O `ai-harness` transforma qualquer repositório em um ambiente seguro e verific�
 | Superfície | Origem no repo | Onde atua | O que entrega |
 | :--- | :--- | :--- | :--- |
 | **Kit Local (standalone)** | `scripts/harness/` + `harness/` + `plugin/` | Cada repositório alvo, via `cli.py init` | Core Bundle e packs em `<alvo>/.claude/`, hooks em `.claude/settings.json`, baseline `<alvo>/.harness/core.toml`, `<alvo>/.harness/runtime/` (`check_tamper.py` + `<alvo>/.harness/baseline.json`, `verify.py`) e config `<alvo>/.harness/config.toml` ([ADR-0061](docs/adr/0061-harness-dotdir-layout.md)). É o modo principal. |
-| **Plugin Global (opcional)** | `plugin/` | `~/.claude/`, via `cli.py install-global` | Catálogo completo: regras universais, 50 skills, 5 subagentes e scripts auxiliares (`check_secrets.py`, `validate_spec.py`, `pr_via_rest_api.py`). **Não** injeta hooks globais nem altera configuração MCP. |
+| **Plugin Global (opcional)** | `plugin/` | `~/.claude/`, via `cli.py install-global` | Catálogo completo: regras universais, 52 skills, 5 subagentes e scripts auxiliares (`check_secrets.py`, `validate_spec.py`, `pr_via_rest_api.py`). **Não** injeta hooks globais nem altera configuração MCP. |
 
 O `plugin/` é a fonte única do conteúdo: `init` copia dele apenas o Core Bundle e o que os packs escolhidos declaram, mantendo cada projeto enxuto. Não há sincronização automática entre repositórios por CI ou GitHub App; atualizar o kit é sempre uma reexecução explícita de `cli.py init --force`.
 
@@ -139,13 +146,13 @@ As camadas de contexto da [ADR-0016](docs/adr/0016-repository-context-profiles.m
 
 | Caminho | Finalidade |
 | :--- | :--- |
-| `plugin/` | Catálogo distribuível: `plugin/plugin.json`, `plugin/rules/`, `plugin/skills/` (50), `plugin/agents/` (5) e `plugin/scripts/`. |
+| `plugin/` | Catálogo distribuível: `plugin/plugin.json`, `plugin/rules/`, `plugin/skills/` (52), `plugin/agents/` (5) e `plugin/scripts/`. |
 | `scripts/harness/` | Runtime `stdlib-only`: CLI, dispatcher de hooks (`hook.py`), guardas (`guards.py`), scanners, `catalog.py`, `verify.py`, `doctor.py`, `check_tamper.py`, `init.py` e `install_global.py`. |
 | `harness/core.toml` | Baseline obrigatório com `required_gates` e `required_guards`, mesclado antes do `harness.toml` de cada projeto ([ADR-0011](docs/adr/0011-split-core-and-project-config.md)). |
 | `harness/catalog.toml` | Manifesto declarativo de perfis (`1..3`), packs e skills (`core`, `profile`, `constellation`, `standalone`, `meta`), validado por `check_structure.py`. |
 | `harness/baseline.json` | Hashes SHA-256 (LF) dos arquivos protegidos do kit para detecção de adulteração ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)). |
 | `harness/templates/` | Sementes `project-owned` usadas pelo `init.py` (`CLAUDE.md`, `harness.toml`, `settings.claude.json`, `product.md`, `tech.md`, `structure.md`, `anti-patterns.md`, `links.txt`). |
-| `harness/packs/` | 15 packs opt-in por stack: `python`, `node`, `web-ui`, `web-bff`, `research-guard`, `data-engineering`, `data-contracts`, `api-contracts`, `bi-pbip`, `terraform`, `azure-cloud`, `ai-engineering`, `github`, `release-craft` e `chatbot-agents`. |
+| `harness/packs/` | 16 packs opt-in por stack: `python`, `node`, `web-ui`, `web-bff`, `research-guard`, `data-engineering`, `databricks`, `data-contracts`, `api-contracts`, `bi-pbip`, `terraform`, `azure-cloud`, `ai-engineering`, `github`, `release-craft` e `chatbot-agents`. |
 | `harness.toml` | Configuração deste repositório: gates do grupo `harness` e escopo dos scanners locais. |
 | `.claude/settings.json` | Hooks ativos protegendo o próprio `ai-harness` (`CWD = raiz`, comando ancorado em `${CLAUDE_PROJECT_DIR}`, [ADR-0033](docs/adr/0033-claude-hook-project-dir.md)). |
 | `docs/` | ADRs (`docs/adr/`), [catálogo de perfis/packs/skills](docs/CATALOG.md), [guia de setup](docs/agent-setup.md), [princípios](docs/harness-principles.md) e [modelo de ameaças](docs/llm-threat-model.md). |
@@ -259,19 +266,20 @@ Todas obrigatórias via `required_guards` em `harness/core.toml`:
 
 | Pack | Regras | Skills e subagentes | Gates / hooks |
 | :--- | :--- | :--- | :--- |
-| `python` | `python.md` | — | `py-format`, `py-lint` (`ruff`), `py-types` (`pyright`), `py-tests` (`pytest`), `py-audit`, `py-determinism` e `py-comments` (AST). |
+| `python` | `python.md` | — | `py-format`, `py-lint` (`ruff`), `py-types` (`pyright`), `py-tests` (`pytest`), `py-audit`, `py-determinism`, `py-test-integrity` e `py-comments` (AST). |
 | `node` | `node.md` | — | `node-lint`, `node-types`, `node-tests` e `node-audit` via scripts do `package.json`. |
 | `web-ui` | `ui_ux_design.md` | `dtcg-design-tokens`, `dataviz-accessibility-darkmode`, `frontend-visual-craft` | Sem gates; WCAG 2.2 AA e Core Web Vitals. |
 | `web-bff` | `web-bff.md` | `modular-monolith-bff`, `auth-bff-oauth` | Sem gates; fronteira BFF, OAuth/OIDC com cookies `__Host-`, CSRF e monólito modular. |
 | `research-guard` | `research-policy.md` | — | Hook `PreToolUse` (`research_guard.py`) que restringe busca e leitura web a `docs/` e aos sites de `<alvo>/docs/links.txt`. |
-| `data-engineering` | `data-engineering.md` | `medallion-lakeflow`, `spark-delta-optimization` | `spark-antipatterns` (AST PySpark/Delta). |
-| `data-contracts` | `data-contracts.md` | `data-contracts-odcs`, `schema-drift-gatekeeper` | Sem gates; contratos ODCS declarativos e prevenção de *schema drift*. |
+| `data-engineering` | `data-engineering.md` | `medallion-lakeflow`, `spark-delta-optimization` | `spark-antipatterns` (AST PySpark/Delta/SQL em `.py`, `.ipynb`, `.sql`). |
+| `databricks` | `databricks.md` | `dataops-ci-cd`, `medallion-lakeflow`, `spark-delta-optimization` | `dabs-sanity` (DABs, Serverless, segredos e FinOps Databricks). |
+| `data-contracts` | `data-contracts.md` | `data-contracts-odcs`, `schema-drift-gatekeeper` | `data-contracts-sanity` (ODCS v3.x, referências em `<alvo>/contracts/` e digests `.sha256`). |
 | `api-contracts` | `api-contracts.md` | `json-schema-cross-repo`, `openapi-contract-first`, `cross-repo-handoff` | `contract-hashes` (SHA-256 LF-normalizado de esquemas e `[ecosystem].contracts`). |
 | `bi-pbip` | `bi-pbip.md` | `powerbi-pbip-tmdl`, `dataviz-accessibility-darkmode` | `pbip-sanity` (estrutura PBIR/`$schema`, lint DAX/BPA, indentação TMDL e PII em filtros JSON). |
 | `terraform` | `terraform.md` | `terraform-iac` | `terraform-sanity` (análise estática `.tf`) e hook `PreToolUse` (`terraform_guard.py`) contra comandos mutantes e leitura de `.tfstate`/`.tfvars`. |
 | `azure-cloud` | `azure-cloud.md` | `entra-fabric-oidc`, `azure-terraform-waf` | Sem gates; Azure (WAF/CAF), Terraform AVM, Entra ID e Microsoft Fabric com OIDC sem segredos estáticos. |
 | `ai-engineering` | `ai-engineering.md` | `anthropic-claude-api`, `mcp-governance`, `secure-rag-design` | Sem gates; API Anthropic Claude, governança MCP e RAG seguro. |
-| `github` | `github.md` | `pipeline-ci-cd` | Sem gates; CI/CD com OIDC e Actions fixadas por SHA. |
+| `github` | `github.md` | `pipeline-ci-cd` | `github-workflows-lint` (OIDC, SHA-40, `FINOPS-001`..`010` e `AGENT-CI-001`..`004`). |
 | `release-craft` | `release-craft.md` | `conventional-commits-pr`, `changelog-patch-notes` | `changelog-sanity` (Keep a Changelog EN/PT-BR + SemVer em `CHANGELOG.md`). |
 | `chatbot-agents` | `chatbot-agents.md` | `chatbot-context-memory`, `chatbot-agent-loop`, `chatbot-protocols-hitl`, `chatbot-evals-llmops`, `mcp-governance`, `secure-rag-design` | Sem gates; *context engineering*, loop durável, MCP/AG-UI, CaMeL e `pass^k`. |
 

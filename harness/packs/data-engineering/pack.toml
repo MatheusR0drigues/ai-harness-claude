@@ -11,8 +11,8 @@ recommended_mcps = ["databricks-devhub-docs", "databricks-unity-gateway"]
 [[gates]]
 name = "spark-antipatterns"
 command = ["python", "harness/packs/data-engineering/scripts/check_spark_antipatterns.py"]
-hint = "Elimine .toPandas()/.collect() sem .limit() e prefira funcoes nativas ou @pandas_udf em vez de @udf."
+hint = "Elimine .toPandas()/.collect() sem .limit(), prefira funcoes nativas ou @pandas_udf, evite input_file_name()/inferSchema/mergeSchema/SELECT */NOT IN (SELECT ...) e adicione ON VIOLATION em EXPECT."
 group = "stack"
 fast = true
 timeout = 120
-requires_glob = "**/*.py"
+requires_glob = "**/*.py,**/*.ipynb,**/*.sql"

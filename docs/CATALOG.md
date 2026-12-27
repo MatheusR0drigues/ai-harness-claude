@@ -17,13 +17,13 @@ Fonte única de verdade: `harness/catalog.toml` (consultável em runtime por `sc
 
 ---
 
-## Packs Coesos (`15`)
+## Packs Coesos (`16`)
 
 ### Categoria `stack` (`6`)
 
 | Pack | Regras | Skills | Agentes | Gates / Hooks |
 | :--- | :--- | :--- | :--- | :--- |
-| `python` | `python.md` | — | — | Gates: `py-format`, `py-lint`, `py-types`, `py-tests`, `py-audit`, `py-determinism`, `py-comments`. |
+| `python` | `python.md` | — | — | Gates: `py-format`, `py-lint`, `py-types`, `py-tests`, `py-audit`, `py-determinism`, `py-test-integrity`, `py-comments`. |
 | `node` | `node.md` | — | — | Gates: `node-lint`, `node-types`, `node-tests`, `node-audit`. |
 | `web-ui` | `ui_ux_design.md` | `dtcg-design-tokens`, `dataviz-accessibility-darkmode`, `frontend-visual-craft` | — | Sem gates; tokens DTCG OKLCH, contraste WCAG 2.2 AA e Core Web Vitals. |
 | `web-bff` | `web-bff.md` | `modular-monolith-bff`, `auth-bff-oauth` | — | Sem gates; fronteira BFF, OAuth/OIDC com cookies `__Host-`, CSRF e monólito modular. |
@@ -36,12 +36,13 @@ Fonte única de verdade: `harness/catalog.toml` (consultável em runtime por `sc
 | :--- | :--- | :--- | :--- | :--- |
 | `research-guard` | `research-policy.md` | — | — | Hook `PreToolUse` (`research_guard.py`) restringindo consulta externa a `docs/` e `<alvo>/docs/links.txt`. |
 
-### Categoria `domain` (`6`)
+### Categoria `domain` (`7`)
 
 | Pack | Regras | Skills | Agentes | Gates / Hooks |
 | :--- | :--- | :--- | :--- | :--- |
-| `data-engineering` | `data-engineering.md` | `medallion-lakeflow`, `spark-delta-optimization` | — | Gate: `spark-antipatterns` (AST PySpark/Delta). |
-| `data-contracts` | `data-contracts.md` | `data-contracts-odcs`, `schema-drift-gatekeeper` | — | Sem gates; contratos ODCS declarativos e prevenção de *schema drift*. |
+| `data-engineering` | `data-engineering.md` | `medallion-lakeflow`, `spark-delta-optimization` | — | Gate: `spark-antipatterns` (AST PySpark/Delta/SQL em `.py`, `.ipynb`, `.sql`). |
+| `databricks` | `databricks.md` | `dataops-ci-cd`, `medallion-lakeflow`, `spark-delta-optimization` | — | Gate: `dabs-sanity` (DABs, Serverless, segredos e FinOps Databricks). |
+| `data-contracts` | `data-contracts.md` | `data-contracts-odcs`, `schema-drift-gatekeeper` | — | Gate: `data-contracts-sanity` (ODCS v3.x, referências em `<alvo>/contracts/` e digests `.sha256`). |
 | `api-contracts` | `api-contracts.md` | `json-schema-cross-repo`, `openapi-contract-first`, `cross-repo-handoff` | — | Gate: `contract-hashes` (sidecars `.sha256` normalizados em LF). |
 | `bi-pbip` | `bi-pbip.md` | `powerbi-pbip-tmdl`, `dataviz-accessibility-darkmode` | — | Gate: `pbip-sanity` (estrutura PBIR/`$schema`, DAX/BPA, indentação TMDL e PII). |
 | `ai-engineering` | `ai-engineering.md` | `anthropic-claude-api`, `mcp-governance`, `secure-rag-design` | — | Sem gates; API Anthropic Claude, governança MCP e arquitetura RAG segura. |
@@ -51,12 +52,12 @@ Fonte única de verdade: `harness/catalog.toml` (consultável em runtime por `sc
 
 | Pack | Regras | Skills | Agentes | Gates / Hooks |
 | :--- | :--- | :--- | :--- | :--- |
-| `github` | `github.md` | `pipeline-ci-cd` | — | Sem gates; workflows GitHub Actions com OIDC e Actions fixadas por SHA-40. |
+| `github` | `github.md` | `pipeline-ci-cd` | — | Gate: `github-workflows-lint` (OIDC, SHA-40, `FINOPS-001`..`010` e `AGENT-CI-001`..`004`). |
 | `release-craft` | `release-craft.md` | `conventional-commits-pr`, `changelog-patch-notes` | — | Gate: `changelog-sanity` (Keep a Changelog EN/PT-BR + SemVer em `CHANGELOG.md`). |
 
 ---
 
-## Skills do Catálogo (`50` em `plugin/skills/`)
+## Skills do Catálogo (`52` em `plugin/skills/`)
 
 ### Regime `core` (`6` universais)
 
@@ -106,7 +107,7 @@ Fonte única de verdade: `harness/catalog.toml` (consultável em runtime por `sc
 | `changelog-patch-notes` | `constellation` | `1` | `release-craft` | — | `conventional-commits-pr`, `pr-impact-analysis`, `product-video-tutorial` | `CHANGELOG.md` Keep a Changelog + SemVer e Patch Notes factuais (`<= 3` entregas + `held_back`). |
 | `anthropic-claude-api` | `constellation` | `2` | `ai-engineering` | — | `mcp-governance`, `secure-rag-design`, `resilience-patterns` | API da Anthropic (`/v1/messages`), SDKs, Prompt Caching, Adaptive/Extended Thinking, Tool Use e Batches. |
 
-### Regime `standalone` (`16`, avulsas via `--skills`)
+### Regime `standalone` (`18`, avulsas via `--skills`)
 
 | Skill | Regime | `min_profile` | Compõe com | Propósito |
 | :--- | :--- | :--- | :--- | :--- |
@@ -126,6 +127,8 @@ Fonte única de verdade: `harness/catalog.toml` (consultável em runtime por `sc
 | `explainer-video` | `standalone` | `2` | `product-video-tutorial`, `dtcg-design-tokens`, `dataviz-accessibility-darkmode`, `changelog-patch-notes` | Vídeos explicativos editoriais `16:9` sem UI viva (`stage.html`, DTCG `2025.10`, `--mode draft` US$ 0,00 -> `--mode studio` Vertex AI ADC). |
 | `ecosystem-audit-triage` | `standalone` | `2` | `ecosystem-delivery-orchestrator`, `cross-repo-handoff`, `pr-impact-analysis`, `repo-map` | Auditoria e triagem read-only multi-repositório (`gh-issues`, `git-parity`, `P0`–`P3`/FinOps e `audit-candidates.json` v1.0). |
 | `ecosystem-delivery-orchestrator` | `standalone` | `2` | `ecosystem-audit-triage`, `git-worktree-flow`, `fix-bug`, `write-tests`, `cross-repo-handoff`, `review`, `terraform-iac`, `changelog-patch-notes`, `product-video-tutorial` | Orquestração de entrega multi-repositório (`batch-plan`, Lote 1 `code` / Lote 2 `iac`, `1` executor/repo e `cleanup-worktrees`). |
+| `code-gardening` | `standalone` | `2` | `write-tests`, `fix-bug`, `review`, `pipeline-ci-cd` | Jardinagem neuro-simbólica contínua (5 zonas Safe Outputs, Reproduce-First, Ciclo Ratchet e travas FinOps opt-in). |
+| `ai-first-pipelines` | `standalone` | `2` | `medallion-lakeflow`, `spark-delta-optimization`, `data-contracts-odcs`, `dataops-ci-cd`, `schema-drift-gatekeeper`, `etl-queue-wip` | Pipelines Agent-Operable (Functional Core / Imperative Shell), Databricks `ai_query` Batch Inference, FinOps fail-closed e WAP. |
 
 ### Pré-requisitos Externos Declarados (`external_requirements`)
 

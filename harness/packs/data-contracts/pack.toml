@@ -4,3 +4,12 @@ description = "Contratos de dados declarativos no padrao Open Data Contract Stan
 rules = ["rules/data-contracts.md"]
 skills = ["data-contracts-odcs", "schema-drift-gatekeeper"]
 recommended_mcps = ["databricks-devhub-docs", "databricks-unity-gateway"]
+
+[[gates]]
+name = "data-contracts-sanity"
+command = ["python", "harness/packs/data-contracts/scripts/check_data_contracts.py"]
+hint = "Corrija campos obrigatorios ODCS v3.x (apiVersion, kind, id, version SemVer, schema com tipo), referencias locais em contracts/ e digests .sha256."
+group = "stack"
+fast = true
+timeout = 120
+requires_glob = "contracts/**/*,schemas/**/*,**/*odcs*.y*ml,**/datacontract*.y*ml"

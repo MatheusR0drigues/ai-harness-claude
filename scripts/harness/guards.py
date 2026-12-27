@@ -1,7 +1,8 @@
 """PreToolUse security and safety guards (stdlib only).
 
-All eight core guards operate solely on normalized `Event` values from `payload.py`
-(order of `ALL`, equal to `harness/core.toml [controls] required_guards`):
+All 9 core guards in `ALL` and 1 confirmation guard in `CONFIRM` (10 total in
+`harness/core.toml [controls] required_guards`) operate solely on normalized `Event`
+values from `payload.py`:
   1. secret_in_write   block literal secrets or unignored credential files on writes
   2. sensitive_file    block reading/searching sensitive files or ignored paths
   3. privileged_config block agent writes to hooks, core.toml, MCP configs, or ~/.gemini/config/
@@ -9,7 +10,9 @@ All eight core guards operate solely on normalized `Event` values from `payload.
   5. data_egress       block outbound file uploads, pipes to network clients, scp/rsync uploads
   6. exfil_url         block auto-loading URLs or curl commands carrying encoded payloads
   7. subagent_routing  enforce light model routing and prevent heavy model subagent runaway
-  8. harness_integrity protect harness scripts, validate Python syntax, snapshot incremental edits
+  8. git_workflow      protect main/master in the main checkout and in linked worktrees
+  9. harness_integrity protect harness scripts, validate Python syntax, snapshot incremental edits
+ 10. pr_confirmation   (CONFIRM) require explicit human confirmation before creating a Pull Request
 
 `harness_integrity` MUST remain last in `ALL` so blocked calls never create recovery snapshots.
 `privileged_config` also keeps blocking hook files of other agents (`.claude/settings*.json`,

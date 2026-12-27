@@ -638,3 +638,62 @@ def test_recommend_does_not_auto_select_explainer_video_without_hints(tmp_path: 
 
     assert "explainer-video" not in rec.skills
     assert "explainer-video" not in rec.reasons
+
+
+def test_databricks_registered_in_pack_eval_order_and_platform_packs() -> None:
+    assert "databricks" in catalog.PACK_EVAL_ORDER
+    assert "databricks" in catalog.PLATFORM_PACKS
+
+
+def test_recommend_databricks_from_databricks_yml(tmp_path: Path) -> None:
+    target = make_target(tmp_path, "dab-repo")
+    write_files(target, {"databricks.yml": "bundle:\n  name: analytics\n"})
+
+    rec = catalog.inspect_target(REPO_ROOT, target)
+
+    assert rec.profile >= 2
+    assert "databricks" in rec.packs
+    assert rec.reasons.get("databricks")
+
+
+@pytest.mark.parametrize(
+    "dep",
+    ["databricks-sdk", "databricks-connect", "dbt-databricks", "databricks-labs-dqx"],
+)
+@pytest.mark.parametrize("manifest_kind", ["pyproject.toml", "requirements.txt"])
+def test_recommend_databricks_from_dependency(tmp_path: Path, dep: str, manifest_kind: str) -> None:
+    target = make_target(tmp_path, f"dbx-{dep}-{manifest_kind}")
+    if manifest_kind == "pyproject.toml":
+        content = f'[project]\nname = "dbx-job"\ndependencies = ["{dep}"]\n'
+    else:
+        content = f"{dep}==1.0.0\n"
+    write_files(target, {manifest_kind: content})
+
+    rec = catalog.inspect_target(REPO_ROOT, target)
+
+    assert "python" in rec.packs
+    assert "databricks" in rec.packs
+    assert rec.reasons.get("databricks")
+
+
+def test_recommend_databricks_coexists_with_data_engineering_and_data_contracts(
+    tmp_path: Path,
+) -> None:
+    target = make_target(tmp_path, "lakehouse-dab")
+    write_files(
+        target,
+        {
+            "databricks.yml": "bundle:\n  name: lakehouse\n",
+            "pyproject.toml": '[project]\nname = "lakehouse"\ndependencies = ["pyspark"]\n',
+            "contracts/orders.odcs.yaml": "apiVersion: v3.2.0\nkind: DataContract\n",
+        },
+    )
+
+    rec = catalog.inspect_target(REPO_ROOT, target)
+
+    assert rec.profile == 3
+    assert {"python", "data-engineering", "databricks", "data-contracts"} <= set(rec.packs)
+    assert len(rec.packs) == len(set(rec.packs))
+    assert len(rec.skills) == len(set(rec.skills))
+    for pack_name in ("databricks", "data-engineering", "data-contracts"):
+        assert rec.reasons.get(pack_name)

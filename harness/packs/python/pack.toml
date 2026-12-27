@@ -64,6 +64,15 @@ timeout = 120
 requires_glob = "**/test_*.py"
 
 [[gates]]
+name = "py-test-integrity"
+command = ["python", "harness/packs/python/scripts/check_test_integrity.py"]
+hint = "Adicione justificativa escrita (>= 10 chars) em skip, xfail, noqa e type: ignore nos testes sem remover casos ou alterar fixtures protegidas."
+group = "stack"
+fast = true
+timeout = 120
+requires_glob = "**/*.py"
+
+[[gates]]
 name = "py-comments"
 command = ["python", "harness/packs/python/scripts/verificar_comentarios.py"]
 hint = "Reescreva o comentario no presente: sem datas, numeros de celula, molduras, historico de versoes ou rotulos de patch. Ajuste o escopo em [comments] de harness.toml."

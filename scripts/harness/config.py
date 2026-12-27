@@ -26,6 +26,7 @@ SUPPORTED_PACKS = frozenset(
         "web-bff",
         "research-guard",
         "data-engineering",
+        "databricks",
         "data-contracts",
         "bi-pbip",
         "terraform",
@@ -58,6 +59,7 @@ TOP_LEVEL_KEYS = frozenset(
         "code_risks",
         "comments",
         "determinism",
+        "test_integrity",
         "controls",
         "gates",
         "agents",
@@ -88,6 +90,7 @@ ECOSYSTEM_ROLES = ("producer", "consumer", "peer", "hybrid")
 CONTRACT_PREFIXES = ("contracts/", "schemas/")
 SECRETS_KEYS = frozenset({"extra_patterns", "exempt_paths", "safe_values", "safe_value_patterns"})
 SCAN_KEYS = frozenset({"include", "exempt_paths"})
+TEST_INTEGRITY_KEYS = frozenset({"include", "exempt_paths", "protected_fixtures"})
 CONTROLS_KEYS = frozenset({"required_gates", "required_guards"})
 PATTERN_KEYS = frozenset({"name", "regex"})
 GATE_KEYS = frozenset({"name", "command", "hint", "fast", "group", "timeout", "requires_glob"})
@@ -245,6 +248,15 @@ class ScanSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class TestIntegritySettings:
+    """Scope and opt-in protected fixtures read from [test_integrity]."""
+
+    include: tuple[str, ...] = ()
+    exempt_paths: tuple[str, ...] = ()
+    protected_fixtures: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ControlsBaseline:
     """The gates and guards the repository refuses to lose."""
 
@@ -282,6 +294,7 @@ class HarnessConfig:
     code_risks: ScanSettings = ScanSettings()
     comments: ScanSettings = ScanSettings()
     determinism: ScanSettings = ScanSettings()
+    test_integrity: TestIntegritySettings = TestIntegritySettings()
     controls: ControlsBaseline = ControlsBaseline()
     core_required_gates: tuple[str, ...] = ()
     agents_allow_override: tuple[str, ...] = ()
@@ -566,6 +579,25 @@ def _parse_scan(value: object, where: str) -> ScanSettings:
     )
 
 
+def _parse_test_integrity(value: object) -> TestIntegritySettings:
+    table = _table(value, "test_integrity")
+    _check_keys(table, TEST_INTEGRITY_KEYS, "test_integrity")
+
+    def _non_blank_list(field: str) -> tuple[str, ...]:
+        where = f"test_integrity.{field}"
+        items = _str_list(table.get(field, []), where, allow_empty=True)
+        for item in items:
+            if not item.strip():
+                raise ConfigError(f"{where} must be a list of non-empty strings")
+        return items
+
+    return TestIntegritySettings(
+        include=_non_blank_list("include"),
+        exempt_paths=_non_blank_list("exempt_paths"),
+        protected_fixtures=_non_blank_list("protected_fixtures"),
+    )
+
+
 def _parse_controls(value: object, where: str) -> ControlsBaseline:
     table = _table(value, where)
     _check_keys(table, CONTROLS_KEYS, where)
@@ -759,6 +791,7 @@ def parse(data: dict[str, object], *, config_label: str = "harness.toml") -> Har
         code_risks=_parse_scan(data.get("code_risks", {}), "code_risks"),
         comments=_parse_scan(data.get("comments", {}), "comments"),
         determinism=_parse_scan(data.get("determinism", {}), "determinism"),
+        test_integrity=_parse_test_integrity(data.get("test_integrity", {})),
         controls=_parse_controls(data.get("controls", {}), "controls"),
         agents_allow_override=agents_allow_override,
         init_skip_templates=init_skip_templates,

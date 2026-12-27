@@ -46,7 +46,7 @@ Na regra de escalonamento, se o `implementer` em modelo leve falhar 1 vez no `ve
 
 Instruções em linguagem natural falham sob pressão ou injeção indireta. Guardas `PreToolUse` falham fechados e bloqueiam segredos, exfiltração zero-click, comandos destrutivos e edição de superfícies privilegiadas (`.claude/settings.json`, `harness/core.toml`, `harness/baseline.json`, `*mcp*.json`, `~/.claude/`).
 
-Os packs opcionais permanecem desacoplados em `harness/packs/` e entram apenas quando habilitados em `harness.toml`: `python`, `node`, `web-ui`, `research-guard`, `data-engineering` e `bi-pbip`. Os gates rápidos (`fast = true`) privilegiam análises `stdlib-only` em até poucos segundos para não travar o ciclo iterativo.
+Os packs opcionais permanecem desacoplados em `harness/packs/` e entram apenas quando habilitados em `harness.toml`: `python`, `node`, `web-ui`, `web-bff`, `research-guard`, `data-engineering`, `databricks`, `data-contracts`, `api-contracts`, `bi-pbip`, `terraform`, `azure-cloud`, `ai-engineering`, `github`, `release-craft` e `chatbot-agents`. Os gates rápidos (`fast = true`) privilegiam análises `stdlib-only` em até poucos segundos para não travar o ciclo iterativo.
 
 ## 11. Arquitetura de Memória de Repositório (3 Camadas e 3 Perfis)
 

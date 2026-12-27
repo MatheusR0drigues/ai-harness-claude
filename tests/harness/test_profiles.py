@@ -19,6 +19,7 @@ PACKS = (
     "web-bff",
     "research-guard",
     "data-engineering",
+    "databricks",
     "data-contracts",
     "api-contracts",
     "bi-pbip",
@@ -42,6 +43,7 @@ EXPECTED_GATES = {
         "py-tests",
         "py-audit",
         "py-determinism",
+        "py-test-integrity",
         "py-comments",
         "py-alembic",
     ),
@@ -50,7 +52,8 @@ EXPECTED_GATES = {
     "web-bff": (),
     "research-guard": (),
     "data-engineering": ("spark-antipatterns",),
-    "data-contracts": (),
+    "databricks": ("dabs-sanity",),
+    "data-contracts": ("data-contracts-sanity",),
     "api-contracts": ("contract-hashes",),
     "bi-pbip": ("pbip-sanity",),
     "terraform": ("terraform-sanity",),
@@ -64,11 +67,14 @@ FAST_GATES = {
     "py-format",
     "py-lint",
     "py-determinism",
+    "py-test-integrity",
     "py-comments",
     "py-alembic",
     "node-lint",
     "node-types",
     "spark-antipatterns",
+    "dabs-sanity",
+    "data-contracts-sanity",
     "contract-hashes",
     "pbip-sanity",
     "terraform-sanity",
@@ -180,6 +186,8 @@ def test_pack_rules_folder_matches_declared_rules(name: str) -> None:
         "python",
         "node",
         "data-engineering",
+        "databricks",
+        "data-contracts",
         "api-contracts",
         "bi-pbip",
         "terraform",
@@ -402,6 +410,8 @@ def test_enabled_packs_merge_their_gates_after_core(tmp_path: Path) -> None:
         *EXPECTED_GATES["python"],
         *EXPECTED_GATES["node"],
         *EXPECTED_GATES["data-engineering"],
+        *EXPECTED_GATES["databricks"],
+        *EXPECTED_GATES["data-contracts"],
         *EXPECTED_GATES["api-contracts"],
         *EXPECTED_GATES["bi-pbip"],
         *EXPECTED_GATES["terraform"],
@@ -538,9 +548,9 @@ def test_factored_pack_boundaries_and_cohesion() -> None:
 
 
 def test_all_packs_have_empty_agents_and_schema_keeps_optional_key() -> None:
-    """Requisito 1.5: todos os 15 packs têm agents == () mantendo 'agents' em PACK_META_KEYS."""
+    """Requisito 1.5: todos os 16 packs têm agents == () mantendo 'agents' em PACK_META_KEYS."""
     assert "agents" in config.PACK_META_KEYS
-    assert len(config.SUPPORTED_PACKS) == 15
+    assert len(config.SUPPORTED_PACKS) == 16
     for name in sorted(config.SUPPORTED_PACKS):
         assert load(name).agents == (), f"pack `{name}` must have empty agents"
 
@@ -645,7 +655,7 @@ def test_data_engineering_rule_points_to_data_skills() -> None:
     text = path.read_text(encoding="utf-8")
     fields, problems = claude_rule_frontmatter(text)
     assert problems == []
-    assert fields.get("paths") == ["**/*.py", "**/*.sql"]
+    assert fields.get("paths") == ["**/*.py", "**/*.ipynb", "**/*.sql"]
 
     for slug in ("medallion-lakeflow", "spark-delta-optimization", "dataops-ci-cd"):
         assert slug in text, f"data-engineering.md missing skill pointer `{slug}`"

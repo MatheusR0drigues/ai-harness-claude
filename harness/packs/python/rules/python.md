@@ -93,6 +93,7 @@ regras; o restante é responsabilidade de quem escreve e de quem revisa.
 | `py-tests` | `uv run pytest` | testes |
 | `py-audit` | `python .harness/packs/python/scripts/audit_deps.py` | vulnerabilidades em `uv.lock` |
 | `py-determinism` | `python .harness/packs/python/scripts/check_test_determinism.py` | determinismo dos testes |
+| `py-test-integrity` | `python .harness/packs/python/scripts/check_test_integrity.py` | integridade dos testes |
 | `py-comments` | `python .harness/packs/python/scripts/verificar_comentarios.py` | comentários no presente |
 
 Rode `python .harness/runtime/verify.py --fast` entre tarefas e `python .harness/runtime/verify.py`

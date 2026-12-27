@@ -70,6 +70,14 @@ fast = true
 timeout = 120
 
 [[gates]]
+name = "test-integrity"
+command = ["python", "harness/packs/python/scripts/check_test_integrity.py"]
+hint = "Adicione justificativa escrita (>= 10 chars) em skip, xfail, noqa e type: ignore nos testes sem criar isencoes ou afrouxar assercoes."
+group = "harness"
+fast = true
+timeout = 120
+
+[[gates]]
 name = "changelog-version-sync"
 command = ["python", "harness/packs/release-craft/scripts/check_changelog.py", "--check-version-sync"]
 hint = "Sincronize a versao no topo do `CHANGELOG.md` com `pyproject.toml`, `plugin/plugin.json`, `doctor.py`, `README.md` e exportadores."

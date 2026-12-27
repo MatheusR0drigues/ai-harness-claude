@@ -71,6 +71,7 @@ PACK_EVAL_ORDER = (
     "azure-cloud",
     "research-guard",
     "data-engineering",
+    "databricks",
     "data-contracts",
     "api-contracts",
     "bi-pbip",
@@ -81,7 +82,7 @@ PACK_EVAL_ORDER = (
 )
 
 PLATFORM_PACKS = frozenset(
-    {"data-engineering", "bi-pbip", "chatbot-agents", "terraform", "web-bff"}
+    {"data-engineering", "databricks", "bi-pbip", "chatbot-agents", "terraform", "web-bff"}
 )
 AUXILIARY_PACKS = frozenset({"github", "research-guard", "release-craft"})
 
@@ -96,6 +97,12 @@ DATA_ENG_DEPS = (
     "databricks-sdk",
     "databricks-connect",
     "dbt-databricks",
+)
+DATABRICKS_DEPS = (
+    "databricks-sdk",
+    "databricks-connect",
+    "dbt-databricks",
+    "databricks-labs-dqx",
 )
 DATA_CONTRACT_DEPS = ("datacontract", "datacontract-cli", "odcs")
 CHATBOT_DEPS = (
@@ -441,6 +448,12 @@ def _detect_packs(signals: _TargetSignals) -> dict[str, str]:
         detected["data-engineering"] = f"Detected data engineering dependency `{data_dep}`"
     elif "databricks.yml" in signals.basenames:
         detected["data-engineering"] = "Detected databricks.yml"
+
+    databricks_dep = _has_dep(signals, DATABRICKS_DEPS)
+    if "databricks.yml" in signals.basenames:
+        detected["databricks"] = "Detected databricks.yml"
+    elif databricks_dep is not None:
+        detected["databricks"] = f"Detected Databricks dependency `{databricks_dep}`"
 
     contract_files = sorted(
         f

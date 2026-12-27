@@ -39,6 +39,9 @@ category = "security"
 [packs.data-engineering]
 category = "domain"
 
+[packs.databricks]
+category = "domain"
+
 [packs.data-contracts]
 category = "domain"
 
@@ -456,6 +459,33 @@ composes_with = [
 tags = ["ecosystem", "multi-repo", "delivery", "worktree", "rollout", "iac"]
 detect_hints = ["docs/context/ecosystem-contracts.md"]
 external_requirements = ["gh (opcional)", "terraform (opcional)"]
+
+[skills.ai-first-pipelines]
+regime = "standalone"
+min_profile = 2
+composes_with = [
+  "medallion-lakeflow",
+  "spark-delta-optimization",
+  "data-contracts-odcs",
+  "dataops-ci-cd",
+  "schema-drift-gatekeeper",
+  "etl-queue-wip",
+]
+tags = [
+  "ai-first",
+  "databricks",
+  "ai-query",
+  "batch-inference",
+  "finops",
+  "data-pipelines",
+  "wap",
+]
+
+[skills.code-gardening]
+regime = "standalone"
+min_profile = 2
+composes_with = ["write-tests", "fix-bug", "review", "pipeline-ci-cd"]
+tags = ["code-gardening", "test-integrity", "finops", "ratchet", "ci-cd"]
 
 # --- Meta Skills (1) ---
 

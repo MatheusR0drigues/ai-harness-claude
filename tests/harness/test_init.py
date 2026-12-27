@@ -1626,9 +1626,9 @@ def _find_legacy_consumer_md_violations(
 def test_init_all_packs_and_skills_no_legacy_refs_and_idempotent(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Req 4.4 (K-01): install all 15 packs and all non-meta skills, verify no leaks, init x2."""
+    """Req 4.4 (K-01): install all 16 packs and all non-meta skills, verify no leaks, init x2."""
     all_packs = sorted(config.SUPPORTED_PACKS)
-    assert len(all_packs) == 15
+    assert len(all_packs) == 16
     cat = config.load_catalog(SOURCE)
     non_meta_skills = sorted(name for name, spec in cat.skills.items() if spec.regime != "meta")
     assert len(non_meta_skills) >= 40

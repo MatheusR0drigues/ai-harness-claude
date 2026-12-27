@@ -365,3 +365,273 @@ def test_main_static_prefixes_respect_gitignore_in_git_repo(
     monkeypatch.delenv(check_secrets.INVENTORY_ENV, raising=False)
 
     assert check_code_risks.main([], root=repo, config_path=repo / "harness.toml") == 0
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "digest = hashlib.sha256(cpf.encode()).hexdigest()",
+        "digest = hashlib.sha512(cnpj.encode()).hexdigest()",
+        "digest = hashlib.sha384(cep.encode()).hexdigest()",
+        "digest = hashlib.sha1(ssn.encode()).hexdigest()",
+        "digest = hashlib.md5(phone.encode()).hexdigest()",
+        'digest = hashlib.new("sha256", telefone.encode()).hexdigest()',
+        "digest = hashlib.sha256(celular.encode()).hexdigest()",
+        "digest = hashlib.sha256(user_cpf.encode()).hexdigest()",
+        "digest = hashlib.sha256(cpf_cliente.encode()).hexdigest()",
+        "digest = hashlib.sha256(clientPhone.encode()).hexdigest()",
+        "cpf_hash = hashlib.sha256(x.encode()).hexdigest()",
+    ],
+)
+def test_unkeyed_pii_hash_detected_in_python_variants(snippet: str) -> None:
+    findings = check_code_risks.scan_text(
+        snippet, "src/app.py", check_code_risks.rules_for("src/app.py")
+    )
+
+    assert "unkeyed-pii-hash" in {f.rule for f in findings}, findings
+
+
+def test_unkeyed_pii_hash_detected_in_python_and_notebook(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    py_lines = [
+        "a = hashlib.sha256(cpf.encode())",
+        "b = hashlib.sha512(cnpj.encode())",
+        "c = hashlib.sha384(cep.encode())",
+        "d = hashlib.sha1(ssn.encode())",
+        "e = hashlib.md5(phone.encode())",
+        'f = hashlib.new("sha256", telefone.encode())',
+        "g = hashlib.sha256(celular.encode())",
+        "h = hashlib.sha256(user_cpf.encode())",
+        "i = hashlib.sha256(cpf_cliente.encode())",
+        "j = hashlib.sha256(clientPhone.encode())",
+        "cpf_hash = hashlib.sha256(x)",
+    ]
+    write(tmp_path, "src/pii.py", "\n".join(py_lines) + "\n")
+    write(
+        tmp_path,
+        "src/pii.ipynb",
+        notebook({"cell_type": "code", "source": "h = hashlib.sha256(cpf.encode())\n"}),
+    )
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+    out = capsys.readouterr().out
+
+    assert code == 1
+    for lineno in range(1, len(py_lines) + 1):
+        assert f"  src/pii.py:{lineno}: [unkeyed-pii-hash]" in out
+    assert "  src/pii.ipynb:cell 1 line 1: [unkeyed-pii-hash]" in out
+
+
+def test_unkeyed_pii_hash_detected_in_js_ts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(
+        tmp_path,
+        "src/pii.js",
+        "\n".join(
+            [
+                'const a = createHash("sha256").update(cpf).digest("hex");',
+                "const b = createHash('sha512').update(cnpj).digest('hex');",
+                'const c = createHash("sha384").update(cep).digest("hex");',
+            ]
+        )
+        + "\n",
+    )
+    write(
+        tmp_path,
+        "src/pii.ts",
+        "\n".join(
+            [
+                'const d = createHash("sha1").update(ssn).digest("hex");',
+                'const e = createHash("md5").update(phone).digest("hex");',
+                'const f = createHash("sha256").update(telefone).digest("hex");',
+                'const g = createHash("sha256").update(celular).digest("hex");',
+            ]
+        )
+        + "\n",
+    )
+    write(
+        tmp_path,
+        "src/pii.tsx",
+        "\n".join(
+            [
+                'const h = createHash("sha256").update(userCpf).digest("hex");',
+                'const i = createHash("sha256").update(clientPhone).digest("hex");',
+            ]
+        )
+        + "\n",
+    )
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert "  src/pii.js:1: [unkeyed-pii-hash]" in out
+    assert "  src/pii.js:2: [unkeyed-pii-hash]" in out
+    assert "  src/pii.js:3: [unkeyed-pii-hash]" in out
+    assert "  src/pii.ts:1: [unkeyed-pii-hash]" in out
+    assert "  src/pii.ts:2: [unkeyed-pii-hash]" in out
+    assert "  src/pii.ts:3: [unkeyed-pii-hash]" in out
+    assert "  src/pii.ts:4: [unkeyed-pii-hash]" in out
+    assert "  src/pii.tsx:1: [unkeyed-pii-hash]" in out
+    assert "  src/pii.tsx:2: [unkeyed-pii-hash]" in out
+
+
+def test_keyed_hash_and_non_pii_words_are_clean(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(
+        tmp_path,
+        "src/clean.py",
+        "\n".join(
+            [
+                "mac1 = hmac.new(key, cpf.encode(), hashlib.sha256).hexdigest()",
+                'mac2 = hmac.digest(key, cpf.encode(), "sha256")',
+                "mac3 = hkdf(hashlib.sha256, salt, cpf)",
+                "h1 = hashlib.sha256(except_value.encode()).hexdigest()",
+                "h2 = hashlib.sha256(accept_header.encode()).hexdigest()",
+                "h3 = hashlib.sha256(concept_id.encode()).hexdigest()",
+                "h4 = hashlib.sha256(intercept_flag.encode()).hexdigest()",
+                "h5 = hashlib.sha256(classname.encode()).hexdigest()",
+                "h6 = hashlib.sha256(symphony.encode()).hexdigest()",
+            ]
+        )
+        + "\n",
+    )
+    write(
+        tmp_path,
+        "src/clean.ts",
+        'const mac = crypto.createHmac("sha256", key).update(userPhone).digest("hex");\n',
+    )
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "CODE RISK SCAN PASSED" in out
+
+
+def test_unkeyed_pii_hash_respects_allow_marker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = check_code_risks.ALLOW_MARKER
+    write(tmp_path, "src/a.py", f"h = hashlib.sha256(cpf.encode())  # {marker}\n")
+    write(tmp_path, "src/a.ts", f'const h = createHash("sha256").update(cpf);  // {marker}\n')
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+
+    assert code == 0
+    assert "CODE RISK SCAN PASSED" in capsys.readouterr().out
+
+
+def test_unkeyed_pii_hash_hint_and_stdlib_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, "src/a.py", "digest = hashlib.sha256(cpf.encode()).hexdigest()\n")
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert "HMAC-SHA256" in out
+    assert "HKDF" in out
+    assert "vault" in out or "environment variable" in out
+
+
+@pytest.mark.parametrize(
+    ("rel", "code_line"),
+    [
+        ("src/fpe.py", "cipher = FF3Cipher(key, tweak)"),
+        ("src/fpe.py", "from ff3 import FF3Cipher"),
+        ("src/fpe.py", "import ff3"),
+        ("src/fpe.py", 'mode = "FF3-1"'),
+        ("src/fpe.py", 'mode = "FF3_1"'),
+        ("src/fpe.py", 'algo = "AES-FF3"'),
+        ("src/fpe.ts", 'const ff3 = require("ff3");'),
+        ("src/fpe.ts", 'const mode = "FF3-1";'),
+        ("src/fpe.ts", 'const algo = "AES-FF3";'),
+    ],
+)
+def test_deprecated_fpe_mode_detected_in_py_nb_js_ts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], rel: str, code_line: str
+) -> None:
+    write(tmp_path, rel, code_line + "\n")
+    write(
+        tmp_path,
+        "src/fpe.ipynb",
+        notebook({"cell_type": "code", "source": "from ff3 import FF3Cipher\n"}),
+    )
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert f"  {rel}:1: [deprecated-fpe-mode]" in out
+    assert "  src/fpe.ipynb:cell 1 line 1: [deprecated-fpe-mode]" in out
+
+
+def test_ff1_and_hex_colors_do_not_trigger_deprecated_fpe(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(
+        tmp_path,
+        "src/safe.py",
+        "\n".join(
+            [
+                'mode = "FF1"',
+                "cipher = FF1Cipher(key, tweak)",
+                'algo = "AES-FF1"',
+                'color = "#ff3"',
+                "mask = 0xff3",
+            ]
+        )
+        + "\n",
+    )
+    write(
+        tmp_path,
+        "src/safe.ts",
+        'const color = "#ff3";\nconst mode = "FF1";\nconst mask = 0xff3;\n',
+    )
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+
+    assert code == 0
+    assert "CODE RISK SCAN PASSED" in capsys.readouterr().out
+
+
+def test_deprecated_fpe_mode_respects_allow_marker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = check_code_risks.ALLOW_MARKER
+    write(tmp_path, "src/a.py", f"cipher = FF3Cipher(key, tweak)  # {marker}\n")
+    write(tmp_path, "src/a.ts", f'const mode = "FF3-1";  // {marker}\n')
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+
+    assert code == 0
+    assert "CODE RISK SCAN PASSED" in capsys.readouterr().out
+
+
+def test_deprecated_fpe_hint_mentions_nist_and_ff1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, "src/a.py", "cipher = FF3Cipher(key, tweak)\n")
+    cfg = configure(tmp_path, '"src/**"')
+
+    code = check_code_risks.main([], root=tmp_path, config_path=cfg)
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert "NIST SP 800-38G Rev. 1" in out
+    assert "FF3" in out
+    assert "FF3-1" in out
+    assert "FF1" in out

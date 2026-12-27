@@ -13,6 +13,8 @@ Expande os princípios resumidos em `CLAUDE.md`. Estas regras equilibram velocid
 ## 1. Pensar Antes de Codificar e Higienização de Contexto
 
 - Escreva as premissas antes de editar arquivos. Premissa oculta é a principal fonte de retrabalho.
+- **Regra da Polaridade:** arquivos de contexto quente (`CLAUDE.md`, mantido abaixo de `24000` bytes e `<= 200` linhas, e regras `always_on`) devem priorizar restrições concisas, imperativas e verificáveis (limites, comandos exatos e proibições) em vez de resumos descritivos longos ou prosa narrativa do repositório.
+- **Estabilidade de *Prompt Caching*:** preserve o mesmo modelo durante toda a sessão principal; é proibido alternar o modelo no meio da sessão (*mid-session*), pois a troca invalida `100%` do prefixo em *KV/Prompt Cache*. Isole modelos distintos exclusivamente em subagentes dedicados ou em tópicos/forks separados.
 - **Anti-*Lost-in-the-Middle* e *Prefix Caching*:** posicione restrições críticas e critérios de aceite no início ou no fim do contexto de tarefa (nunca no meio de blocos longos) e evite inserir timestamps ou IDs voláteis antes de regras estáticas.
 - ***Observation Masking* e Leitura Cirúrgica:** prefira mapear assinaturas (`repo-map`) e ler blocos com `StartLine`/`EndLine` a carregar arquivos inteiros; ao relatar achados de subagentes, devolva apenas referências `arquivo:linha` e resumos acionáveis.
 - Pedido subespecificado: faça uma pergunta objetiva em vez de escolher uma interpretação.

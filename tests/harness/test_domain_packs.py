@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -1313,3 +1315,479 @@ def test_pbip_sanity_reads_legacy_baseline_fallback_with_warning(
     assert pbip_mod.main(["--root", str(proj_escape)]) == 1
     esc_err = capsys.readouterr().err
     assert "dax" in esc_err.lower() or "divide" in esc_err.lower()
+
+
+def test_data_engineering_pack_requires_glob_covers_py_ipynb_sql() -> None:
+    pack = config.load_pack(REPO_ROOT, "data-engineering")
+    gates = {gate.name: gate for gate in pack.gates}
+    assert "spark-antipatterns" in gates
+    assert gates["spark-antipatterns"].requires_glob == "**/*.py,**/*.ipynb,**/*.sql"
+
+
+def test_spark_databricks_source_py_handles_magic_and_reports_real_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    src = (
+        "# Databricks notebook source\n"
+        "# MAGIC %md\n"
+        "# MAGIC # Pipeline de Vendas\n"
+        "# COMMAND ----------\n"
+        "# MAGIC %sql\n"
+        "# MAGIC CREATE OR REPLACE VIEW gold.sales_v AS\n"
+        "# MAGIC SELECT * FROM silver.sales\n"
+        "# MAGIC WHERE id NOT IN (SELECT id FROM silver.blocklist)\n"
+        "# COMMAND ----------\n"
+        "df_clean = spark.table('silver.sales').limit(10).toPandas()\n"
+    )
+    findings = spark_mod.check_source(src, "src/databricks_job.py")
+    assert all("SyntaxError" not in msg for _, msg in findings)
+    lines = [line for line, _ in findings]
+    assert 7 in lines
+    assert 8 in lines
+
+    nb_py = tmp_path / "src" / "databricks_job.py"
+    nb_py.parent.mkdir(parents=True)
+    nb_py.write_text(src, encoding="utf-8")
+    assert spark_mod.main(["--root", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "src/databricks_job.py:7:" in err
+    assert "src/databricks_job.py:8:" in err
+
+
+def _notebook_json(cells: list[dict[str, object]]) -> str:
+    payload: dict[str, object] = {
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": {},
+        "cells": cells,
+    }
+    return json.dumps(payload)
+
+
+def test_spark_ipynb_cells_outputs_max_lines_and_fail_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 1) Cell N line M (1-based) for Python and %sql + non-empty outputs blocked
+    nb_text = _notebook_json(
+        [
+            {
+                "cell_type": "markdown",
+                "metadata": {},
+                "source": ["# Introducao\n"],
+            },
+            {
+                "cell_type": "code",
+                "execution_count": 1,
+                "metadata": {},
+                "outputs": [{"output_type": "stream", "text": ["ok\n"]}],
+                "source": [
+                    "x = 1\n",
+                    "rows = df.toPandas()\n",
+                ],
+            },
+            {
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": [
+                    "%sql\n",
+                    "SELECT * FROM silver.orders\n",
+                    "WHERE id NOT IN (SELECT id FROM silver.exclusions)\n",
+                ],
+            },
+        ]
+    )
+    findings = spark_mod.check_notebook_text(nb_text, "gold/report.ipynb")
+    assert any("gold/report.ipynb:cell 2 line 1:" in item for item in findings)
+    assert any("gold/report.ipynb:cell 2 line 2:" in item for item in findings)
+    assert any("gold/report.ipynb:cell 3 line 2:" in item for item in findings)
+    assert any("gold/report.ipynb:cell 3 line 3:" in item for item in findings)
+
+    # 2) Clean notebook with empty outputs passes
+    clean_nb_text = _notebook_json(
+        [
+            {
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": ["rows = df.limit(5).toPandas()\n"],
+            }
+        ]
+    )
+    clean_root = tmp_path / "clean_nb"
+    clean_root.mkdir()
+    (clean_root / "clean.ipynb").write_text(clean_nb_text, encoding="utf-8")
+    assert spark_mod.main(["--root", str(clean_root)]) == 0
+    capsys.readouterr()
+
+    # 3) Max notebook lines: default 250 and CLI --max-notebook-lines 10
+    big_251_text = _notebook_json(
+        [
+            {
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": [f"v_{idx} = {idx}\n" for idx in range(251)],
+            }
+        ]
+    )
+    big_findings = spark_mod.check_notebook_text(big_251_text, "etl/monolith.ipynb")
+    assert len(big_findings) == 1
+    lowered_msg = big_findings[0].lower()
+    assert "functional core" in lowered_msg
+    assert "src/" in lowered_msg
+    assert "strangler fig" in lowered_msg
+
+    cli_nb_root = tmp_path / "cli_max_lines"
+    cli_nb_root.mkdir()
+    nb_12_text = _notebook_json(
+        [
+            {
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": [f"a_{idx} = {idx}\n" for idx in range(12)],
+            }
+        ]
+    )
+    (cli_nb_root / "small.ipynb").write_text(nb_12_text, encoding="utf-8")
+    assert spark_mod.main(["--root", str(cli_nb_root)]) == 0
+    capsys.readouterr()
+    assert spark_mod.main(["--root", str(cli_nb_root), "--max-notebook-lines", "10"]) == 1
+    cli_err = capsys.readouterr().err.lower()
+    assert "functional core" in cli_err
+    assert "strangler fig" in cli_err
+
+    # 4) Fail closed on invalid JSON and invalid nbformat structure (no cells list)
+    bad_json_root = tmp_path / "bad_json_nb"
+    bad_json_root.mkdir()
+    (bad_json_root / "broken.ipynb").write_text("{not valid json", encoding="utf-8")
+    assert spark_mod.main(["--root", str(bad_json_root)]) == 1
+    capsys.readouterr()
+
+    no_cells_root = tmp_path / "no_cells_nb"
+    no_cells_root.mkdir()
+    (no_cells_root / "invalid_nb.ipynb").write_text('{"metadata": {}}', encoding="utf-8")
+    assert spark_mod.main(["--root", str(no_cells_root)]) == 1
+    capsys.readouterr()
+
+
+def test_spark_rules_3_to_6_input_file_name_infer_merge_overwrite_and_select_star(
+    tmp_path: Path,
+) -> None:
+    # Rule 3: input_file_name( in Python and SQL
+    py_ifn = (
+        "from pyspark.sql.functions import input_file_name\n"
+        "df1 = df.withColumn('src', input_file_name())\n"
+        "df2 = df.withColumn('src', F.input_file_name())\n"
+        "df3 = df.withColumn('src', input_file_name())  # spark-antipatterns: allow\n"
+    )
+    assert [line for line, _ in spark_mod.check_source(py_ifn, "job.py")] == [2, 3]
+
+    sql_ifn = (
+        "SELECT input_file_name() AS src_file FROM bronze.events;\n"
+        "-- SELECT input_file_name() FROM bronze.events;\n"
+        "SELECT 'input_file_name()' AS literal_txt FROM bronze.events;\n"
+        "SELECT input_file_name() AS ok FROM bronze.events; -- spark-antipatterns: allow\n"
+    )
+    assert [line for line, _ in spark_mod.check_sql_source(sql_ifn, "bronze/ingest.sql")] == [1]
+
+    # Rule 4: inferSchema=True, .option("inferSchema", "true"), .options(inferSchema=True)
+    py_infer = (
+        "a = spark.read.csv('/Volumes/raw/a', inferSchema=True)\n"
+        "b = spark.read.option('inferSchema', 'true').csv('/Volumes/raw/b')\n"
+        "c = spark.read.options(inferSchema=True).json('/Volumes/raw/c')\n"
+        "d = spark.read.option('inferSchema', 'false').schema(my_schema).csv('/Volumes/raw/d')\n"
+        "e = spark.read.csv('/Volumes/raw/e', inferSchema=True)  # spark-antipatterns: allow\n"
+    )
+    assert [line for line, _ in spark_mod.check_source(py_infer, "ingest.py")] == [1, 2, 3]
+
+    # Rule 5: mergeSchema / overwriteSchema in Python and SQL OPTIONS/TBLPROPERTIES
+    py_schema_opt = (
+        "df.write.option('mergeSchema', 'true').saveAsTable('silver.t')\n"
+        "df.write.option('overwriteSchema', True).saveAsTable('silver.t')\n"
+        "df.write.options(mergeSchema=True).saveAsTable('silver.t')\n"
+        "df.write.options(overwriteSchema='true').saveAsTable('silver.t')\n"
+        "df.write.option('mergeSchema', 'false').saveAsTable('silver.t')\n"
+        "df.write.option('mergeSchema', 'true').saveAsTable('s')  # spark-antipatterns: allow\n"
+    )
+    assert [line for line, _ in spark_mod.check_source(py_schema_opt, "write.py")] == [
+        1,
+        2,
+        3,
+        4,
+    ]
+
+    sql_schema_opt = (
+        "CREATE TABLE silver.t TBLPROPERTIES ('delta.mergeSchema' = 'true');\n"
+        "SELECT * FROM read_files('/Volumes/x', OPTIONS('overwriteSchema' = 'true'));\n"
+        "CREATE TABLE bronze.t OPTIONS (inferSchema = true);\n"
+    )
+    assert [line for line, _ in spark_mod.check_sql_source(sql_schema_opt, "bronze/ddl.sql")] == [
+        1,
+        2,
+        3,
+    ]
+
+    # Rule 6: SELECT * in CREATE OR REPLACE VIEW and gold/platinum/views paths (not bronze/raw.sql)
+    view_sql = (
+        "CREATE OR REPLACE VIEW silver.orders_v AS SELECT * FROM silver.orders;\n"
+        "-- CREATE OR REPLACE VIEW silver.ignored_v AS SELECT * FROM silver.orders;\n"
+        "SELECT 'SELECT *' AS doc;\n"
+        "CREATE VIEW silver.ok_v AS SELECT * FROM silver.orders; -- spark-antipatterns: allow\n"
+    )
+    assert [line for line, _ in spark_mod.check_sql_source(view_sql, "silver/views.sql")] == [1]
+
+    for final_rel in ("gold/kpi.sql", "platinum/exec.sql", "views/summary.sql"):
+        _write_rel = tmp_path / final_rel
+        _write_rel.parent.mkdir(parents=True, exist_ok=True)
+        _write_rel.write_text("SELECT * FROM silver.base;\n", encoding="utf-8")
+
+    bronze_sql = tmp_path / "bronze" / "raw.sql"
+    bronze_sql.parent.mkdir(parents=True, exist_ok=True)
+    bronze_sql.write_text("SELECT * FROM raw_landing;\n", encoding="utf-8")
+
+    path_findings = spark_mod.check_paths(tmp_path)
+    assert any("gold/kpi.sql:1:" in item for item in path_findings)
+    assert any("platinum/exec.sql:1:" in item for item in path_findings)
+    assert any("views/summary.sql:1:" in item for item in path_findings)
+    assert not any("bronze/raw.sql" in item for item in path_findings)
+
+
+def test_spark_rules_7_to_9_lakeflow_expect_replace_where_and_not_in() -> None:
+    # Rule 7: Lakeflow/DLT expectations without blocking action
+    bad_sql_expect = (
+        "CREATE OR REFRESH STREAMING TABLE silver.orders (\n"
+        "  CONSTRAINT valid_id EXPECT (id IS NOT NULL),\n"
+        "  CONSTRAINT ok_drop EXPECT (amt > 0) ON VIOLATION DROP ROW,\n"
+        "  CONSTRAINT ok_fail EXPECT (cur IS NOT NULL) ON VIOLATION FAIL UPDATE,\n"
+        "  CONSTRAINT allowed_warn EXPECT (note IS NOT NULL) -- spark-antipatterns: allow\n"
+        ") AS SELECT id, amt, cur, note FROM bronze.orders;\n"
+    )
+    assert [line for line, _ in spark_mod.check_sql_source(bad_sql_expect, "dlt/orders.sql")] == [2]
+
+    py_expect = (
+        "@dlt.expect('valid_id', 'id IS NOT NULL')\n"
+        "def bad_dlt():\n"
+        "    return spark.read.table('bronze.orders')\n\n"
+        "@dp.expect('valid_amt', 'amt > 0')\n"
+        "def bad_dp():\n"
+        "    return spark.read.table('bronze.orders')\n\n"
+        "@dlt.expect_or_drop('ok1', 'id IS NOT NULL')\n"
+        "@dlt.expect_or_fail('ok2', 'id IS NOT NULL')\n"
+        "@dp.expect_or_drop('ok3', 'id IS NOT NULL')\n"
+        "@dp.expect_or_fail('ok4', 'id IS NOT NULL')\n"
+        "def good_all():\n"
+        "    return spark.read.table('bronze.orders')\n\n"
+        "@dp.expect('allowed', 'x > 0')  # spark-antipatterns: allow\n"
+        "def allowed_fn():\n"
+        "    return spark.read.table('bronze.orders')\n"
+    )
+    assert [line for line, _ in spark_mod.check_source(py_expect, "lakeflow.py")] == [1, 5]
+
+    # Rule 8: Delta replaceWhere + partitionOverwriteMode = dynamic conflict
+    chain_conflict = (
+        "df.write.format('delta')\n"
+        "  .option('replaceWhere', \"dt = '2026-01-01'\")\n"
+        "  .option('partitionOverwriteMode', 'dynamic')\n"
+        "  .mode('overwrite').saveAsTable('silver.events')\n"
+    )
+    assert len(spark_mod.check_source(chain_conflict, "chain_conflict.py")) >= 1
+
+    scope_conflict = (
+        "spark.conf.set('spark.sql.sources.partitionOverwriteMode', 'dynamic')\n"
+        "df.write.format('delta').option('replaceWhere', \"dt = '2026-01-01'\")"
+        ".mode('overwrite').saveAsTable('silver.events')\n"
+    )
+    assert len(spark_mod.check_source(scope_conflict, "scope_conflict.py")) >= 1
+
+    isolated_replace_where = (
+        "df.write.format('delta').option('replaceWhere', \"dt = '2026-01-01'\")"
+        ".mode('overwrite').saveAsTable('silver.events')\n"
+    )
+    assert spark_mod.check_source(isolated_replace_where, "safe_replace.py") == []
+
+    allowed_conflict = (
+        "spark.conf.set('spark.sql.sources.partitionOverwriteMode', 'dynamic')\n"
+        "df.write.option('replaceWhere', \"dt = '2026-01-01'\")"
+        ".saveAsTable('silver.events')  # spark-antipatterns: allow\n"
+    )
+    assert spark_mod.check_source(allowed_conflict, "allowed_conflict.py") == []
+
+    # Rule 9: NOT IN (SELECT ...) in SQL (ignores comments and string literals)
+    not_in_sql = (
+        "SELECT o.id FROM silver.orders o\n"
+        "WHERE o.cust_id NOT IN (SELECT c.id FROM silver.blocked_customers c);\n"
+        "-- WHERE o.cust_id NOT IN (SELECT c.id FROM silver.commented c)\n"
+        "/* WHERE o.cust_id NOT IN (SELECT c.id FROM silver.block_comment c) */\n"
+        "SELECT 'NOT IN (SELECT 1)' AS example_literal;\n"
+        "SELECT o.id FROM silver.orders o\n"
+        "WHERE o.cust_id NOT IN (SELECT c.id FROM silver.ok c); -- spark-antipatterns: allow\n"
+    )
+    not_in_findings = spark_mod.check_sql_source(not_in_sql, "silver/filter.sql")
+    assert [line for line, _ in not_in_findings] == [2]
+    msg_lower = not_in_findings[0][1].lower()
+    assert "not exists" in msg_lower or "left anti join" in msg_lower
+
+
+def test_spark_antipatterns_stdlib_only_and_performance_500_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script_path = (
+        REPO_ROOT
+        / "harness"
+        / "packs"
+        / "data-engineering"
+        / "scripts"
+        / "check_spark_antipatterns.py"
+    )
+    tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=str(script_path))
+
+    forbidden_modules = frozenset(
+        {
+            "yaml",
+            "urllib",
+            "http",
+            "socket",
+            "requests",
+            "httpx",
+            "subprocess",
+            "ssl",
+            "ftplib",
+            "aiohttp",
+            "pickle",
+        }
+    )
+    forbidden_calls = frozenset({"eval", "exec"})
+
+    found_imports: list[str] = []
+    found_calls: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] in forbidden_modules:
+                    found_imports.append(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.split(".")[0] in forbidden_modules:
+                found_imports.append(node.module)
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in forbidden_calls:
+                found_calls.append(node.func.id)
+            elif (
+                isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "pickle"
+            ):
+                found_calls.append(f"pickle.{node.func.attr}")
+
+    assert found_imports == []
+    assert found_calls == []
+
+    perf_root = tmp_path / "perf_500_spark"
+    (perf_root / "src").mkdir(parents=True)
+    (perf_root / "sql").mkdir(parents=True)
+    clean_py = "def transform(df):\n    return df.filter('active = true').limit(10).toPandas()\n"
+    clean_sql = "SELECT id, total FROM silver.orders WHERE active = TRUE;\n"
+    for idx in range(250):
+        (perf_root / "src" / f"job_{idx:03d}.py").write_text(clean_py, encoding="utf-8")
+        (perf_root / "sql" / f"query_{idx:03d}.sql").write_text(clean_sql, encoding="utf-8")
+
+    started = time.perf_counter()
+    code = spark_mod.main(["--root", str(perf_root)])
+    elapsed = time.perf_counter() - started
+    capsys.readouterr()
+
+    assert code == 0
+    assert elapsed < 10.0, f"check_spark_antipatterns took {elapsed:.2f}s for 500 files"
+
+
+def test_spark_hardening_fail_closed_symlinks_outside_paths_and_ipynb(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 1) Fail-closed on escaping symlink (default scan and explicit path) and outside paths
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_bad = outside / "bad.py"
+    outside_bad.write_text("rows = df.toPandas()\n", encoding="utf-8")
+
+    assert spark_mod.main(["--root", str(repo), "../outside/bad.py"]) == 1
+    assert capsys.readouterr().err.strip()
+    assert spark_mod.main(["--root", str(repo), str(outside_bad)]) == 1
+    assert capsys.readouterr().err.strip()
+
+    # Invalid UTF-8 explicit file fails closed
+    bad_utf8 = repo / "bad_utf8.py"
+    bad_utf8.write_bytes(b"\x80\x81\xffbad")
+    assert spark_mod.main(["--root", str(repo), str(bad_utf8)]) == 1
+    assert capsys.readouterr().err.strip()
+    bad_utf8.unlink()
+
+    evil_link = repo / "evil_link.py"
+    try:
+        evil_link.symlink_to(outside_bad)
+    except (OSError, NotImplementedError):
+        pass
+    else:
+        assert spark_mod.main(["--root", str(repo)]) == 1
+        assert "evil_link.py" in capsys.readouterr().err
+        assert spark_mod.main(["--root", str(repo), "evil_link.py"]) == 1
+        assert "evil_link.py" in capsys.readouterr().err
+
+    # 2) .ipynb cells with %python and %%python do not produce false SyntaxError
+    py_magic_nb = _notebook_json(
+        [
+            {
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": [
+                    "%python\n",
+                    "rows = df.limit(10).toPandas()\n",
+                ],
+            },
+            {
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": [
+                    "%%python\n",
+                    "bad_rows = df.toPandas()\n",
+                ],
+            },
+        ]
+    )
+    magic_findings = spark_mod.check_notebook_text(py_magic_nb, "etl/magic.ipynb")
+    assert all("SyntaxError" not in item for item in magic_findings)
+    assert len(magic_findings) == 1
+    assert "etl/magic.ipynb:cell 2 line 2:" in magic_findings[0]
+
+    # 3) gold.ipynb at repo root detects SELECT * inside spark.sql(...)
+    gold_repo = tmp_path / "gold_repo"
+    gold_repo.mkdir()
+    gold_nb = _notebook_json(
+        [
+            {
+                "cell_type": "code",
+                "execution_count": None,
+                "metadata": {},
+                "outputs": [],
+                "source": [
+                    "%python\n",
+                    'df_out = spark.sql("SELECT * FROM silver.orders")\n',
+                ],
+            }
+        ]
+    )
+    (gold_repo / "gold.ipynb").write_text(gold_nb, encoding="utf-8")
+    assert spark_mod.main(["--root", str(gold_repo)]) == 1
+    gold_err = capsys.readouterr().err
+    assert "gold.ipynb:cell 1 line 2:" in gold_err
+    assert "SELECT *" in gold_err

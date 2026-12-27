@@ -42,6 +42,7 @@ import mcp_catalog
 
 REPO_ROOT = config.REPO_ROOT
 AGENTS_MAX_LINES = 200
+AGENTS_MAX_BYTES = 24_000
 AGENTS_TEMPLATE = "harness/templates/CLAUDE.md"
 REQUIRED_SECTIONS = (
     "## Projeto",
@@ -210,6 +211,7 @@ def body_of(text: str) -> str:
 
 
 YAML_INDICATORS = tuple("-?:,[]{}#&*!|>'\"%@`")
+_YAML_GLOB_WILDCARDS = ("*", "?", "[", "{")
 
 
 def yaml_problems(text: str) -> list[str]:
@@ -258,7 +260,7 @@ def fold_accents(text: str) -> str:
 
 
 def _check_agents_file(paths: Sequence[Path], root: Path) -> list[str]:
-    """Line limit for each file of the guidance set; required sections in their union.
+    """Line and byte limits for each file of the guidance set; required sections in their union.
 
     `paths[0]` is the guidance file itself, the one named by missing-section errors.
     """
@@ -266,6 +268,12 @@ def _check_agents_file(paths: Sequence[Path], root: Path) -> list[str]:
     folded: list[str] = []
     for path in paths:
         where = rel(path, root)
+        raw_bytes = path.read_bytes()
+        if len(raw_bytes) >= AGENTS_MAX_BYTES:
+            errors.append(
+                f"{where}: {len(raw_bytes)} bytes; guidance file must stay below "
+                f"{AGENTS_MAX_BYTES} bytes. Move detail into .claude/rules, plugin rules or skills."
+            )
         lines = read(path).splitlines()
         if len(lines) > AGENTS_MAX_LINES:
             errors.append(
@@ -300,6 +308,67 @@ def check_agents_template(root: Path) -> list[str]:
     return _check_guidance(path, root) if path.is_file() else []
 
 
+def _check_claude_paths_frontmatter(text: str, where: str) -> list[str]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []
+    try:
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    except StopIteration:
+        return []
+    raw_items: list[str] = []
+    found = False
+    for idx in range(1, end):
+        line = lines[idx]
+        if ":" not in line or line.startswith((" ", "\t", "-")):
+            continue
+        key, value = line.split(":", 1)
+        if key.strip() != "paths":
+            continue
+        found = True
+        raw_val = value.strip()
+        if raw_val:
+            if raw_val.startswith("[") and raw_val.endswith("]"):
+                inner = raw_val[1:-1].strip()
+                if not inner:
+                    return [f"{where}: paths must be a non-empty list"]
+                raw_items = [part.strip() for part in inner.split(",")]
+            else:
+                return [f"{where}: paths must be a non-empty list"]
+        else:
+            for sub in lines[idx + 1 : end]:
+                stripped = sub.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if ":" in sub and not sub.startswith((" ", "\t", "-")):
+                    break
+                if stripped.startswith("-"):
+                    raw_items.append(stripped[1:].strip())
+                else:
+                    break
+            if not raw_items:
+                return [f"{where}: paths must be a non-empty list"]
+        break
+    if not found:
+        return []
+    errors: list[str] = []
+    for raw_item in raw_items:
+        if not raw_item:
+            errors.append(f"{where}: paths contains an empty item")
+            continue
+        is_quoted = len(raw_item) >= 2 and raw_item[0] in ('"', "'") and raw_item[-1] == raw_item[0]
+        inner_item = raw_item[1:-1] if is_quoted else raw_item
+        if not inner_item.strip():
+            errors.append(f"{where}: paths contains an empty item")
+            continue
+        if not is_quoted and any(ch in _YAML_GLOB_WILDCARDS for ch in raw_item):
+            errors.append(
+                f"{where}: paths item `{raw_item}` with YAML wildcard must be quoted "
+                '(e.g. "**/*.py")'
+            )
+    return errors
+
+
 def check_rule_file(path: Path, root: Path) -> list[str]:
     where = rel(path, root)
     data = path.read_bytes()
@@ -319,9 +388,7 @@ def check_rule_file(path: Path, root: Path) -> list[str]:
     if "globs" in meta:
         errors.append(f"{where}: globs is forbidden in Claude Code rules (use paths:)")
     if "paths" in meta:
-        paths_field = meta.get("paths")
-        if not isinstance(paths_field, list) or not paths_field:
-            errors.append(f"{where}: paths must be a non-empty list")
+        errors.extend(_check_claude_paths_frontmatter(text, where))
     return errors
 
 
@@ -695,6 +762,16 @@ def check_packs(root: Path, *, _packs_tree: _TreeSnapshot | None = None) -> list
             config.load_pack(root, manifest.parent.name, layout=layout)
         except config.ConfigError as exc:
             errors.append(f"{rel(manifest, root)}: {exc}")
+        rules_dir = manifest.parent / "rules"
+        rule_files = (
+            sorted(p for p in _packs_tree.files if p.parent == rules_dir and p.suffix == ".md")
+            if _packs_tree is not None
+            else sorted(rules_dir.glob("*.md"))
+            if rules_dir.is_dir()
+            else []
+        )
+        for rule_path in rule_files:
+            errors.extend(check_rule_file(rule_path, root))
     return errors
 
 
@@ -948,6 +1025,12 @@ def _check_plugin_rules(
         where = rel(agents, root)
         if parse_front_matter(text) is not None or text.lstrip().startswith("---"):
             errors.append(f"{where}: must not have YAML front matter (standalone rule)")
+        agent_bytes = agents.read_bytes()
+        if len(agent_bytes) >= AGENTS_MAX_BYTES:
+            errors.append(
+                f"{where}: {len(agent_bytes)} bytes; guidance file must stay below "
+                f"{AGENTS_MAX_BYTES} bytes"
+            )
         line_count = len(text.splitlines())
         if line_count > AGENTS_MAX_LINES:
             errors.append(f"{where}: {line_count} lines; the limit is {AGENTS_MAX_LINES}")

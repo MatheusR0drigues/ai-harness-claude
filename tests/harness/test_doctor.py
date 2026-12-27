@@ -427,9 +427,9 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.22.0"
+    assert doctor.KIT_VERSION == "0.23.0"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.22.0 (standalone)"
+        "kit-version", True, "ai-harness 0.23.0 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -440,8 +440,8 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.22.0" in out
-    assert "[PASS] kit-version: ai-harness 0.22.0 (standalone)" in out
+    assert "0.23.0" in out
+    assert "[PASS] kit-version: ai-harness 0.23.0 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
 
@@ -608,7 +608,7 @@ def test_doctor_validates_dotdir_consumer_without_pack_rules_dir(
         skill.write_text(f"---\nname: {slug}\ndescription: {'d' * 40}\n---\n", encoding="utf-8")
     pack_rule = repo / ".claude" / "rules" / "packs" / "medallion.md"
     pack_rule.parent.mkdir(parents=True, exist_ok=True)
-    pack_rule.write_text("---\npaths:\n  - **/*.py\n---\n# m\n", encoding="utf-8")
+    pack_rule.write_text('---\npaths:\n  - "**/*.py"\n---\n# m\n', encoding="utf-8")
 
     checks = by_name(doctor.run_checks(runner=FakeRunner(), which=only_uv, root=repo))
 

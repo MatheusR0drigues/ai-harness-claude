@@ -36,6 +36,7 @@ Exit code: 0 when clean or only warnings (without `--strict-finops`), 1 when err
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 from collections.abc import Sequence
@@ -63,6 +64,48 @@ EXPR_CLOSE = "}" + "}"
 PROTECTED_BRANCHES = frozenset({"main", "master", "release/*", "release/**", "hotfix/*"})
 DEPLOY_TOKENS = ("deploy", "release", "cloudrun", "firebase", "terraform-apply")
 DIAGNOSTIC_TOKENS = ("playwright", "report", "trace", "log", "screenshot", "coverage")
+AGENT_ACTION_PREFIXES = (
+    "anthropics/claude-code-action@",
+    "openai/codex-action@",
+    "google-github-actions/run-gemini-cli@",
+    "github/copilot-",
+    "all-hands-ai/openhands",
+    "swe-agent/",
+)
+AGENT_CLI_NAMES = frozenset(
+    {
+        "claude",
+        "claude-code",
+        "codex",
+        "aider",
+        "gemini",
+        "copilot",
+        "openhands",
+        "swe-agent",
+    }
+)
+FORBIDDEN_AGENT_FLAGS = frozenset(
+    {"--yolo", "--dangerously-skip-permissions", "--full-auto", "--auto-approve"}
+)
+AGENT_ONLY_FORBIDDEN_FLAGS = frozenset({"--auto-approve"})
+UNIVERSAL_FORBIDDEN_AGENT_FLAGS = FORBIDDEN_AGENT_FLAGS - AGENT_ONLY_FORBIDDEN_FLAGS
+AGENT_ACTION_ARGS_KEYS = (
+    "claude_args",
+    "claude-args",
+    "args",
+    "extra_args",
+    "extra-args",
+    "cli_args",
+    "cli-args",
+    "flags",
+    "command",
+)
+SHELL_BIN_NAMES = frozenset({"sh", "bash", "zsh", "dash"})
+SHELL_FLOW_KEYWORDS = frozenset({"if", "elif", "then", "else", "do", "while", "until"})
+SHELL_RECURSION_MAX_DEPTH = 4
+ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+PYTHON_BIN_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$")
+PR_TARGET_GUARD_TOKENS = ("author_association", "github.actor", "github.triggering_actor")
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,11 +134,19 @@ def _empty_str_dict() -> dict[str, str]:
     return {}
 
 
+def _empty_int_dict() -> dict[str, int]:
+    return {}
+
+
 def _empty_schedule_list() -> list[tuple[int, str]]:
     return []
 
 
 def _empty_step_list() -> list[_StepState]:
+    return []
+
+
+def _empty_run_entries() -> list[tuple[int, str]]:
     return []
 
 
@@ -124,6 +175,9 @@ class _StepState:
     step_if: str = ""
     working_dir: str = ""
     with_values: dict[str, str] = field(default_factory=_empty_str_dict)
+    with_lines: dict[str, int] = field(default_factory=_empty_int_dict)
+    run_line: int = 0
+    run_entries: list[tuple[int, str]] = field(default_factory=_empty_run_entries)
     run_lines: list[str] = field(default_factory=_empty_str_list)
     run_text: str = ""
 
@@ -136,7 +190,11 @@ class _JobState:
     runs_on_raw: str = ""
     runs_on_line: int = 0
     runs_on_items: list[str] = field(default_factory=_empty_str_list)
+    job_if: str = ""
     has_timeout_minutes: bool = False
+    timeout_minutes_raw: str = ""
+    timeout_minutes_line: int = 0
+    timeout_minutes_val: int | None = None
     has_environment: bool = False
     has_matrix: bool = False
     has_services: bool = False
@@ -991,6 +1049,923 @@ def _evaluate_finops_rules(
     return out
 
 
+def _has_trailing_unescaped_backslash(line: str) -> bool:
+    count = 0
+    idx = len(line) - 1
+    while idx >= 0 and line[idx] == "\\":
+        count += 1
+        idx -= 1
+    return (count % 2) == 1
+
+
+def _logical_shell_lines(
+    run_entries: Sequence[tuple[int, str]],
+) -> list[tuple[int, tuple[int, ...], str]]:
+    """Join backslash-continued shell lines while keeping exact source line spans."""
+    logical: list[tuple[int, tuple[int, ...], str]] = []
+    buf: list[str] = []
+    span: list[int] = []
+    for lineno, raw in run_entries:
+        cleaned = raw.rstrip("\r")
+        if not buf:
+            stripped = cleaned.lstrip(" \t")
+            if stripped.startswith("#"):
+                logical.append((lineno, (lineno,), cleaned))
+                continue
+        if _has_trailing_unescaped_backslash(cleaned.rstrip(" \t")):
+            without_bs = cleaned.rstrip(" \t")[:-1]
+            buf.append(without_bs)
+            span.append(lineno)
+            continue
+        buf.append(cleaned)
+        span.append(lineno)
+        logical.append((span[0], tuple(span), " ".join(buf)))
+        buf.clear()
+        span.clear()
+    if buf:
+        logical.append((span[0], tuple(span), " ".join(buf)))
+    return logical
+
+
+def _split_shell_segments(line: str) -> list[str]:
+    """Split a shell line on `;`, `&&`, `||`, `|`, `&` outside quotes/substitutions."""
+    segments: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    subst_depth = 0
+    in_backtick = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if quote == "'":
+            buf.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            buf.append(ch)
+            if ch == "\\" and i + 1 < n:
+                buf.append(line[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(ch)
+            buf.append(line[i + 1])
+            i += 2
+            continue
+        if ch in ('"', "'") and not in_backtick:
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "`":
+            in_backtick = not in_backtick
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_backtick:
+            if ch == "$" and i + 1 < n and line[i + 1] == "(":
+                subst_depth += 1
+                buf.append("$(")
+                i += 2
+                continue
+            if subst_depth > 0:
+                if ch == "(":
+                    subst_depth += 1
+                elif ch == ")":
+                    subst_depth -= 1
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "#" and (not buf or buf[-1] in (" ", "\t", ";", "&", "|", "(", "{")):
+                break
+            if ch in ("&", "|") and i + 1 < n and line[i + 1] == ch:
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf.clear()
+                i += 2
+                continue
+            if ch in (";", "|", "&"):
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf.clear()
+                i += 1
+                continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        segments.append(tail)
+    return segments
+
+
+def _scan_dollar_paren(text: str, start: int) -> int:
+    """Return index of matching `)` for `$(` starting at `start`, or `len(text)` if unclosed."""
+    depth = 1
+    quote: str | None = None
+    i = start
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return n
+
+
+def _extract_command_substitutions(segment: str) -> tuple[list[str], str]:
+    """Extract `$(...)` and backtick substitutions in O(N) and return `(subs, masked_segment)`."""
+    subs: list[str] = []
+    masked: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(segment)
+    while i < n:
+        ch = segment[i]
+        if in_single:
+            masked.append(ch)
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            masked.append(ch)
+            masked.append(segment[i + 1])
+            i += 2
+            continue
+        if not in_double and ch == "'":
+            in_single = True
+            masked.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_double = not in_double
+            masked.append(ch)
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and segment[i + 1] == "(":
+            if i + 2 < n and segment[i + 2] == "(":
+                masked.append("$((")
+                i += 3
+                continue
+            end = _scan_dollar_paren(segment, i + 2)
+            inner = segment[i + 2 : end].strip()
+            if inner:
+                subs.append(inner)
+            masked.append("_SUB_")
+            i = end + 1 if end < n else n
+            continue
+        if ch == "`":
+            j = i + 1
+            inner_buf: list[str] = []
+            while j < n:
+                if segment[j] == "\\" and j + 1 < n and segment[j + 1] in ("`", "\\", "$"):
+                    inner_buf.append(segment[j + 1])
+                    j += 2
+                    continue
+                if segment[j] == "`":
+                    break
+                inner_buf.append(segment[j])
+                j += 1
+            inner = "".join(inner_buf).strip()
+            if inner:
+                subs.append(inner)
+            masked.append("_SUB_")
+            i = j + 1 if j < n else n
+            continue
+        masked.append(ch)
+        i += 1
+    return subs, "".join(masked)
+
+
+def _unquoted_delimiter_balance(text: str, open_ch: str, close_ch: str) -> tuple[int, bool]:
+    """Return `(open_count - close_count, last_char_is_unquoted_close)` outside quotes."""
+    balance = 0
+    quote: str | None = None
+    last_unquoted_close = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        is_last = i == n - 1
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            continue
+        if ch == open_ch:
+            balance += 1
+        elif ch == close_ch:
+            balance -= 1
+            if is_last:
+                last_unquoted_close = True
+        i += 1
+    return balance, last_unquoted_close
+
+
+def _strip_shell_grouping_and_flow(segment: str) -> str:
+    """Unwrap leading grouping/control-flow prefixes and trailing unmatched `)` / `}`."""
+    s = segment.strip()
+    while s:
+        changed = False
+        if s.startswith(("(", "{")) or (
+            s.startswith("!") and (len(s) == 1 or s[1] in (" ", "\t", "(", "{"))
+        ):
+            s = s[1:].lstrip()
+            changed = True
+        else:
+            parts = s.split(None, 1)
+            if parts and parts[0] in SHELL_FLOW_KEYWORDS:
+                s = parts[1].lstrip() if len(parts) == 2 else ""
+                changed = True
+
+        if s.endswith(")"):
+            bal, unquoted = _unquoted_delimiter_balance(s, "(", ")")
+            if unquoted and bal < 0:
+                s = s[:-1].rstrip()
+                changed = True
+        if s.endswith("}"):
+            bal, unquoted = _unquoted_delimiter_balance(s, "{", "}")
+            if unquoted and bal < 0:
+                s = s[:-1].rstrip()
+                changed = True
+
+        if not changed:
+            break
+    return s
+
+
+def _tokenize_shell_words(segment: str) -> list[tuple[str, bool]]:
+    """Tokenize a shell command segment into `(word, was_quoted)` without crashing on odd quotes."""
+    words: list[tuple[str, bool]] = []
+    i = 0
+    n = len(segment)
+    while i < n:
+        while i < n and segment[i] in (" ", "\t", "\r", "\n"):
+            i += 1
+        if i >= n:
+            break
+        buf: list[str] = []
+        was_quoted = False
+        while i < n and segment[i] not in (" ", "\t", "\r", "\n"):
+            ch = segment[i]
+            if ch == "'":
+                was_quoted = True
+                i += 1
+                while i < n and segment[i] != "'":
+                    buf.append(segment[i])
+                    i += 1
+                if i < n and segment[i] == "'":
+                    i += 1
+            elif ch == '"':
+                was_quoted = True
+                i += 1
+                while i < n and segment[i] != '"':
+                    if segment[i] == "\\" and i + 1 < n and segment[i + 1] in ('"', "\\", "$", "`"):
+                        buf.append(segment[i + 1])
+                        i += 2
+                    else:
+                        buf.append(segment[i])
+                        i += 1
+                if i < n and segment[i] == '"':
+                    i += 1
+            elif ch == "\\" and i + 1 < n:
+                buf.append(segment[i + 1])
+                i += 2
+            else:
+                buf.append(ch)
+                i += 1
+        words.append(("".join(buf), was_quoted))
+    return words
+
+
+def _resolve_command_exe(words: Sequence[tuple[str, bool]]) -> tuple[str, int]:
+    """Return `(executable_basename, first_arg_index)` for a tokenized shell command."""
+    i = 0
+    n = len(words)
+    while (
+        i < n
+        and not words[i][1]
+        and (words[i][0] in ("(", "{", "!") or words[i][0] in SHELL_FLOW_KEYWORDS)
+    ):
+        i += 1
+    while i < n and not words[i][1] and ENV_ASSIGN_RE.fullmatch(words[i][0]) is not None:
+        i += 1
+    while i < n:
+        w = words[i][0].lower()
+        if w in ("env", "command", "exec", "time", "nohup", "sudo"):
+            i += 1
+            while i < n and (
+                words[i][0].startswith("-")
+                or (
+                    w == "env"
+                    and not words[i][1]
+                    and ENV_ASSIGN_RE.fullmatch(words[i][0]) is not None
+                )
+            ):
+                i += 1
+            continue
+        if w == "timeout":
+            i += 1
+            while i < n and words[i][0].startswith("-"):
+                i += 1
+            if i < n and not words[i][0].startswith("-"):
+                i += 1
+            continue
+        if w in ("npx", "pnpx", "bunx", "uvx"):
+            i += 1
+            while i < n and words[i][0].startswith("-"):
+                flag = words[i][0].lower()
+                i += 1
+                if flag in ("-p", "--package", "--from") and i < n:
+                    i += 1
+            continue
+        if w == "uv" and i + 1 < n and words[i + 1][0].lower() == "run":
+            i += 2
+            while i < n and words[i][0].startswith("-"):
+                flag = words[i][0].lower()
+                i += 1
+                if flag in ("--with", "-w", "--python", "-p", "--directory") and i < n:
+                    i += 1
+            continue
+        base_candidate = w.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        if PYTHON_BIN_RE.fullmatch(base_candidate) is not None:
+            j = i + 1
+            while j < n and words[j][0] in ("-u", "-B", "-O", "-E", "-s", "-S", "-I", "-q"):
+                j += 1
+            if j < n and words[j][0] == "-m" and j + 1 < n:
+                mod_name = words[j + 1][0].rsplit(".", 1)[-1].lower()
+                return mod_name, j + 2
+            if j < n and words[j][0].startswith("-m") and len(words[j][0]) > 2:
+                mod_name = words[j][0][2:].rsplit(".", 1)[-1].lower()
+                return mod_name, j + 1
+            return "python", i + 1
+        break
+    if i >= n:
+        return "", i
+    cmd = words[i][0].rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+    if cmd == "gh" and i + 1 < n and words[i + 1][0].lower() == "copilot":
+        return "copilot", i + 2
+    return cmd, i + 1
+
+
+def _parse_int_limit(raw: str) -> int | None:
+    norm = _normalize_yaml_scalar(raw)
+    if INT_RE.fullmatch(norm) is not None and len(norm) <= 9:
+        return int(norm)
+    return None
+
+
+def _parse_float_limit(raw: str) -> float | None:
+    norm = _normalize_yaml_scalar(raw)
+    if not norm or len(norm) > 32:
+        return None
+    try:
+        val = float(norm)
+    except ValueError:
+        return None
+    if not math.isfinite(val):
+        return None
+    return val
+
+
+def _extract_turns_and_budget_from_tokens(
+    tokens: Sequence[str],
+) -> tuple[bool, int | None, bool, float | None]:
+    has_turns = False
+    turns_val: int | None = None
+    has_budget = False
+    budget_val: float | None = None
+    n = len(tokens)
+    for idx, tok in enumerate(tokens):
+        if tok == "--max-turns" and idx + 1 < n:
+            has_turns = True
+            turns_val = _parse_int_limit(tokens[idx + 1])
+        elif tok.startswith("--max-turns="):
+            has_turns = True
+            turns_val = _parse_int_limit(tok.split("=", 1)[1])
+        elif tok == "--max-budget-usd" and idx + 1 < n:
+            has_budget = True
+            budget_val = _parse_float_limit(tokens[idx + 1])
+        elif tok.startswith("--max-budget-usd="):
+            has_budget = True
+            budget_val = _parse_float_limit(tok.split("=", 1)[1])
+    return has_turns, turns_val, has_budget, budget_val
+
+
+def _has_pr_target_guard(expr: str) -> bool:
+    norm = " ".join(expr.lower().split())
+    if not norm:
+        return False
+    if any(tok in norm for tok in PR_TARGET_GUARD_TOKENS):
+        return True
+    return "head.repo.full_name" in norm and "github.repository" in norm and "==" in norm
+
+
+@dataclass(frozen=True, slots=True)
+class _ShellCommand:
+    exe: str
+    words: tuple[tuple[str, bool], ...]
+    arg_idx: int
+
+
+def _extract_shell_c_script(words: Sequence[tuple[str, bool]], arg_idx: int) -> str | None:
+    """Extract inline script argument from `sh`/`bash`/`zsh`/`dash -c` (or `-lc`, `-ec`, `-ceu`)."""
+    j = arg_idx
+    n = len(words)
+    while j < n:
+        tok = words[j][0]
+        if tok == "--":
+            return None
+        if tok in ("-o", "+o"):
+            j += 2
+            continue
+        if tok.startswith("-") and not tok.startswith("--") and len(tok) >= 2 and tok[1:].isalpha():
+            flags = tok[1:]
+            if "c" in flags:
+                return words[j + 1][0] if j + 1 < n else None
+            if flags.endswith("o"):
+                j += 2
+                continue
+            j += 1
+            continue
+        if tok.startswith("+") and len(tok) >= 2 and tok[1:].isalpha():
+            j += 1
+            continue
+        if tok.startswith("--"):
+            j += 1
+            continue
+        return None
+    return None
+
+
+def _collect_shell_commands(
+    script: str, *, max_depth: int = SHELL_RECURSION_MAX_DEPTH
+) -> list[_ShellCommand]:
+    """Collect executed shell commands, recursively unwrapping `$(...)`, backticks, and `sh -c`."""
+    commands: list[_ShellCommand] = []
+
+    def _walk(text: str, depth: int) -> None:
+        if depth > max_depth or not text.strip():
+            return
+        for raw_line in text.splitlines():
+            for segment in _split_shell_segments(raw_line):
+                subs, masked_segment = _extract_command_substitutions(segment)
+                if depth < max_depth:
+                    for sub in subs:
+                        _walk(sub, depth + 1)
+
+                cleaned = _strip_shell_grouping_and_flow(masked_segment)
+                if not cleaned:
+                    continue
+                words = _tokenize_shell_words(cleaned)
+                if not words:
+                    continue
+                exe, arg_idx = _resolve_command_exe(words)
+                if not exe:
+                    continue
+
+                if exe in SHELL_BIN_NAMES and depth < max_depth:
+                    sub_script = _extract_shell_c_script(words, arg_idx)
+                    if sub_script is not None:
+                        _walk(sub_script, depth + 1)
+
+                commands.append(_ShellCommand(exe=exe, words=tuple(words), arg_idx=arg_idx))
+
+    _walk(script, 0)
+    return commands
+
+
+def _is_zero_audit_skip_command(cmd: _ShellCommand) -> bool:
+    """Linear O(N) check for `git ... rev-list ... --count`."""
+    if cmd.exe != "git":
+        return False
+    saw_rev_list = False
+    for word, _ in cmd.words[cmd.arg_idx :]:
+        low = word.lower()
+        if low == "rev-list":
+            saw_rev_list = True
+        elif saw_rev_list and low == "--count":
+            return True
+    return False
+
+
+def _step_has_zero_audit_skip_before(step: _StepState, before_line: int | None = None) -> bool:
+    for cmd_line, _span, line_text in _logical_shell_lines(step.run_entries):
+        if before_line is not None and cmd_line >= before_line:
+            break
+        for cmd in _collect_shell_commands(line_text):
+            if _is_zero_audit_skip_command(cmd):
+                return True
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class _AgentInvocation:
+    line: int
+    allow_lines: tuple[int, ...]
+    has_turns: bool
+    turns_val: int | None
+    has_budget: bool
+    budget_val: float | None
+
+
+def _inspect_step_agent_invocations(step: _StepState) -> list[_AgentInvocation]:
+    invocations: list[_AgentInvocation] = []
+
+    for cmd_line, span, line_text in _logical_shell_lines(step.run_entries):
+        for cmd in _collect_shell_commands(line_text):
+            if cmd.exe not in AGENT_CLI_NAMES:
+                continue
+            arg_tokens = [w for w, _ in cmd.words[cmd.arg_idx :]]
+            ht, tv, hb, bv = _extract_turns_and_budget_from_tokens(arg_tokens)
+            allow_candidates: list[int] = [cmd_line, cmd_line - 1]
+            for ln in span:
+                allow_candidates.extend((ln, ln - 1))
+            if step.run_line:
+                allow_candidates.extend((step.run_line, step.run_line - 1))
+            invocations.append(
+                _AgentInvocation(
+                    line=cmd_line or step.run_line or step.start_line,
+                    allow_lines=tuple(allow_candidates),
+                    has_turns=ht,
+                    turns_val=tv,
+                    has_budget=hb,
+                    budget_val=bv,
+                )
+            )
+
+    if step.uses is not None and step.uses.lower().startswith(AGENT_ACTION_PREFIXES):
+        has_turns = False
+        turns_val: int | None = None
+        has_budget = False
+        budget_val: float | None = None
+        for key in ("max-turns", "max_turns"):
+            if key in step.with_values:
+                has_turns = True
+                turns_val = _parse_int_limit(step.with_values[key])
+        for key in ("max-budget-usd", "max_budget_usd"):
+            if key in step.with_values:
+                has_budget = True
+                budget_val = _parse_float_limit(step.with_values[key])
+        for key in AGENT_ACTION_ARGS_KEYS:
+            raw_args = step.with_values.get(key, "")
+            if raw_args:
+                arg_tokens = [w for w, _ in _tokenize_shell_words(raw_args)]
+                ht, tv, hb, bv = _extract_turns_and_budget_from_tokens(arg_tokens)
+                if ht:
+                    has_turns = True
+                    turns_val = tv
+                if hb:
+                    has_budget = True
+                    budget_val = bv
+        primary_line = step.uses_line or step.start_line
+        allow_candidates = [primary_line, primary_line - 1]
+        if step.uses_line:
+            allow_candidates.extend((step.uses_line, step.uses_line - 1))
+        invocations.append(
+            _AgentInvocation(
+                line=primary_line,
+                allow_lines=tuple(allow_candidates),
+                has_turns=has_turns,
+                turns_val=turns_val,
+                has_budget=has_budget,
+                budget_val=budget_val,
+            )
+        )
+
+    return invocations
+
+
+def _collect_forbidden_flags_from_action_args(raw_args: str) -> list[str]:
+    """Scan action `with:` argument strings (and nested shell commands) for forbidden flags."""
+    bad_flags: list[str] = []
+    for word, _ in _tokenize_shell_words(raw_args):
+        flag = word.split("=", 1)[0]
+        if flag in FORBIDDEN_AGENT_FLAGS and flag not in bad_flags:
+            bad_flags.append(flag)
+    for cmd in _collect_shell_commands(raw_args):
+        for word, _ in cmd.words:
+            flag = word.split("=", 1)[0]
+            if flag in FORBIDDEN_AGENT_FLAGS and flag not in bad_flags:
+                bad_flags.append(flag)
+    return bad_flags
+
+
+def _evaluate_agent_ci_rules(
+    *,
+    rel: str,
+    allowances: dict[int, set[str]],
+    triggers: _TriggerState,
+    jobs: list[_JobState],
+) -> list[Violation]:
+    out: list[Violation] = []
+
+    # AGENT-CI-002: autonomous yolo flags (run/with) or unbounded headless claude
+    for job in jobs:
+        for step in job.steps:
+            if step.uses is not None and step.uses.lower().startswith(AGENT_ACTION_PREFIXES):
+                for key in AGENT_ACTION_ARGS_KEYS:
+                    raw_args = step.with_values.get(key, "")
+                    if not raw_args:
+                        continue
+                    bad_flags = _collect_forbidden_flags_from_action_args(raw_args)
+                    if not bad_flags:
+                        continue
+                    with_line = step.with_lines.get(key, 0)
+                    report_line = with_line or step.uses_line or step.start_line
+                    allow_lines = (
+                        with_line,
+                        with_line - 1,
+                        step.uses_line,
+                        step.uses_line - 1,
+                        step.start_line,
+                        step.start_line - 1,
+                        job.line,
+                        job.line - 1,
+                    )
+                    if _is_allowed(allowances, "AGENT-CI-002", *allow_lines):
+                        continue
+                    out.append(
+                        Violation(
+                            rel=rel,
+                            line=report_line,
+                            rule="AGENT-CI-002",
+                            message=(
+                                f"forbidden autonomous flag(s) in action 'with.{key}': "
+                                f"{', '.join(bad_flags)}"
+                            ),
+                            severity="error",
+                        )
+                    )
+
+            for cmd_line, span, line_text in _logical_shell_lines(step.run_entries):
+                for cmd in _collect_shell_commands(line_text):
+                    if cmd.exe in ("echo", "printf", "true", "false", ":"):
+                        continue
+                    all_tokens = [w for w, _ in cmd.words]
+                    arg_tokens = [w for w, _ in cmd.words[cmd.arg_idx :]]
+                    forbidden_set = (
+                        FORBIDDEN_AGENT_FLAGS
+                        if cmd.exe in AGENT_CLI_NAMES
+                        else UNIVERSAL_FORBIDDEN_AGENT_FLAGS
+                    )
+                    run_bad_flags: list[str] = []
+                    for tok in all_tokens:
+                        flag = tok.split("=", 1)[0]
+                        if flag in forbidden_set and flag not in run_bad_flags:
+                            run_bad_flags.append(flag)
+
+                    missing_parts: list[str] = []
+                    is_headless_claude = cmd.exe in ("claude", "claude-code") and any(
+                        tok == "-p" or tok == "--print" or tok.startswith("--print=")
+                        for tok in arg_tokens
+                    )
+                    if is_headless_claude:
+                        ht, tv, hb, bv = _extract_turns_and_budget_from_tokens(arg_tokens)
+                        if not ht or tv is None or tv <= 0:
+                            missing_parts.append("--max-turns (>= 1)")
+                        if not hb or bv is None or bv <= 0.0:
+                            missing_parts.append("--max-budget-usd (> 0)")
+
+                    if not run_bad_flags and not missing_parts:
+                        continue
+
+                    allow_lines_run = [
+                        *(ln for ln in span),
+                        *(ln - 1 for ln in span),
+                        step.run_line,
+                        step.run_line - 1,
+                        step.start_line,
+                        step.start_line - 1,
+                        job.line,
+                        job.line - 1,
+                    ]
+                    if _is_allowed(allowances, "AGENT-CI-002", *allow_lines_run):
+                        continue
+
+                    reasons: list[str] = []
+                    if run_bad_flags:
+                        reasons.append(f"forbidden autonomous flag(s): {', '.join(run_bad_flags)}")
+                    if missing_parts:
+                        reasons.append(
+                            f"headless claude missing/invalid {', '.join(missing_parts)}"
+                        )
+                    out.append(
+                        Violation(
+                            rel=rel,
+                            line=cmd_line,
+                            rule="AGENT-CI-002",
+                            message="; ".join(reasons),
+                            severity="error",
+                        )
+                    )
+
+    # AGENT-CI-001: pull_request_target + AI agent without explicit guard
+    if "pull_request_target" in triggers.events:
+        for job in jobs:
+            if not job.runs_on_items and not job.steps:
+                continue
+            if job.has_environment or _has_pr_target_guard(job.job_if):
+                continue
+            for step in job.steps:
+                invocations = _inspect_step_agent_invocations(step)
+                if not invocations or _has_pr_target_guard(step.step_if):
+                    continue
+                all_inv_allow = [ln for inv in invocations for ln in inv.allow_lines]
+                if _is_allowed(
+                    allowances,
+                    "AGENT-CI-001",
+                    *all_inv_allow,
+                    step.start_line,
+                    step.start_line - 1,
+                    job.line,
+                    job.line - 1,
+                    triggers.on_line,
+                    triggers.on_line - 1,
+                    1,
+                ):
+                    continue
+                out.append(
+                    Violation(
+                        rel=rel,
+                        line=invocations[0].line,
+                        rule="AGENT-CI-001",
+                        message=(
+                            f"job '{_safe_display(job.name)}' invokes an AI agent on "
+                            "'pull_request_target' without an explicit 'environment:' or "
+                            "authorization 'if:' guard (author_association, github.actor, "
+                            "github.triggering_actor, or head.repo.full_name == github.repository)"
+                        ),
+                        severity="error",
+                    )
+                )
+
+    # AGENT-CI-003 & AGENT-CI-004: scheduled AI agent FinOps limits and Zero-Audit Skip
+    if "schedule" in triggers.events:
+        needs_map: dict[str, list[str]] = {
+            job.name.lower(): [dep.lower() for dep in job.needs] for job in jobs
+        }
+        job_has_skip: dict[str, bool] = {
+            job.name.lower(): any(_step_has_zero_audit_skip_before(s) for s in job.steps)
+            for job in jobs
+        }
+        ancestors: dict[str, set[str]] = {}
+        for job in jobs:
+            jkey = job.name.lower()
+            seen: set[str] = set()
+            stack = list(needs_map.get(jkey, ()))
+            while stack:
+                dep = stack.pop()
+                if dep in seen:
+                    continue
+                seen.add(dep)
+                stack.extend(needs_map.get(dep, ()))
+            ancestors[jkey] = seen
+
+        for job in jobs:
+            if not job.runs_on_items and not job.steps:
+                continue
+            jkey = job.name.lower()
+            if not job.has_timeout_minutes:
+                timeout_issue = "missing 'timeout-minutes' (max 15)"
+            elif (
+                job.timeout_minutes_val is None
+                or job.timeout_minutes_val <= 0
+                or job.timeout_minutes_val > 15
+            ):
+                timeout_issue = (
+                    f"'timeout-minutes: {_safe_display(job.timeout_minutes_raw)}' "
+                    "exceeds ceiling of 15 or is invalid"
+                )
+            else:
+                timeout_issue = ""
+
+            saw_prior_skip = any(job_has_skip.get(anc, False) for anc in ancestors.get(jkey, ()))
+            for step in job.steps:
+                invocations = _inspect_step_agent_invocations(step)
+                if invocations:
+                    for inv in invocations:
+                        issues: list[str] = []
+                        if timeout_issue:
+                            issues.append(timeout_issue)
+                        if not inv.has_turns or inv.turns_val is None or inv.turns_val <= 0:
+                            issues.append("missing or invalid '--max-turns' (>= 1)")
+                        if not inv.has_budget or inv.budget_val is None or inv.budget_val <= 0.0:
+                            issues.append("missing or invalid '--max-budget-usd' (> 0)")
+
+                        if issues and not _is_allowed(
+                            allowances,
+                            "AGENT-CI-003",
+                            *inv.allow_lines,
+                            step.start_line,
+                            step.start_line - 1,
+                            job.timeout_minutes_line,
+                            job.timeout_minutes_line - 1,
+                            job.line,
+                            job.line - 1,
+                            triggers.on_line,
+                            triggers.on_line - 1,
+                            1,
+                        ):
+                            out.append(
+                                Violation(
+                                    rel=rel,
+                                    line=inv.line,
+                                    rule="AGENT-CI-003",
+                                    message=(
+                                        f"scheduled agent job '{_safe_display(job.name)}' violates "
+                                        f"FinOps limits: {'; '.join(issues)}"
+                                    ),
+                                    severity="error",
+                                )
+                            )
+
+                    first_inv = invocations[0]
+                    all_inv_allow = [ln for inv in invocations for ln in inv.allow_lines]
+                    has_skip = saw_prior_skip or _step_has_zero_audit_skip_before(
+                        step, first_inv.line
+                    )
+                    if not has_skip and not _is_allowed(
+                        allowances,
+                        "AGENT-CI-004",
+                        *all_inv_allow,
+                        step.start_line,
+                        step.start_line - 1,
+                        job.line,
+                        job.line - 1,
+                        triggers.on_line,
+                        triggers.on_line - 1,
+                        1,
+                    ):
+                        out.append(
+                            Violation(
+                                rel=rel,
+                                line=first_inv.line,
+                                rule="AGENT-CI-004",
+                                message=(
+                                    f"scheduled agent job '{_safe_display(job.name)}' must run "
+                                    "a Zero-Audit Skip check ('git rev-list --count') in an "
+                                    "earlier step or ancestor 'needs:' job"
+                                ),
+                                severity="error",
+                            )
+                        )
+
+                if _step_has_zero_audit_skip_before(step):
+                    saw_prior_skip = True
+
+    return out
+
+
 def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> list[Violation]:
     """Scan workflow YAML text and return ordered violations."""
     violations: list[Violation] = []
@@ -999,6 +1974,7 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
 
     block_parent_indent: int | None = None
     capturing_run_block = False
+    capturing_with_key: str | None = None
 
     top_indent: int | None = None
     workflow_name = ""
@@ -1048,6 +2024,7 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
 
     def finalize_step() -> None:
         nonlocal current_step, step_prop_indent, with_indent, step_flow_depth, step_flow_with_depth
+        nonlocal capturing_with_key
         if current_step is None:
             return
         if current_step.run_lines:
@@ -1081,6 +2058,7 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
         with_indent = None
         step_flow_depth = 0
         step_flow_with_depth = None
+        capturing_with_key = None
 
     def check_uses(val: str, line: int) -> None:
         cleaned = _unquote_yaml_scalar(val)
@@ -1113,20 +2091,23 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
                 )
             )
 
-    def apply_with_kv(step: _StepState, key: str, val: str) -> None:
+    def apply_with_kv(step: _StepState, key: str, val: str, lineno: int = 0) -> None:
         key_low = key.lower()
         step.with_values[key_low] = _unquote_yaml_scalar(val)
+        if lineno > 0:
+            step.with_lines[key_low] = lineno
         if key == "persist-credentials":
             step.persist_credentials = _normalize_yaml_scalar(val)
 
-    def apply_with_flow(step: _StepState, val: str) -> None:
+    def apply_with_flow(step: _StepState, val: str, lineno: int = 0) -> None:
         for k, v in _parse_flow_mapping(val).items():
-            apply_with_kv(step, k, v)
+            apply_with_kv(step, k, v, lineno)
 
     def process_step_key(
         step: _StepState, key: str, val: str, lineno: int, key_col: int
     ) -> int | None:
-        nonlocal with_indent, capturing_run_block
+        nonlocal with_indent, capturing_run_block, capturing_with_key
+        capturing_with_key = None
         if key == "uses":
             step.uses = _unquote_yaml_scalar(val)
             step.uses_line = lineno
@@ -1134,7 +2115,7 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
         elif key == "with":
             with_indent = key_col
             if val.startswith("{"):
-                apply_with_flow(step, val)
+                apply_with_flow(step, val, lineno)
         elif key == "id":
             step.step_id = _unquote_yaml_scalar(val)
         elif key == "name":
@@ -1144,10 +2125,12 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
         elif key == "working-directory":
             step.working_dir = _unquote_yaml_scalar(val)
         elif key == "run":
+            step.run_line = lineno
             if _is_block_scalar_indicator(val):
                 capturing_run_block = True
                 return key_col
             step.run_lines.append(val)
+            step.run_entries.append((lineno, _unquote_yaml_scalar(val)))
         if _is_block_scalar_indicator(val):
             capturing_run_block = False
             return key_col
@@ -1170,7 +2153,7 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
                 continue
             key, val = kv
             if step_flow_with_depth is not None and prev_depth > step_flow_with_depth:
-                apply_with_kv(current_step, key, val)
+                apply_with_kv(current_step, key, val, line)
             else:
                 if key == "uses":
                     current_step.uses = _unquote_yaml_scalar(val)
@@ -1178,7 +2161,7 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
                     check_uses(val, line)
                 elif key == "with":
                     if val.startswith("{"):
-                        apply_with_flow(current_step, val)
+                        apply_with_flow(current_step, val, line)
                         if new_depth > prev_depth:
                             step_flow_with_depth = prev_depth
                 elif key == "id":
@@ -1190,7 +2173,10 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
                 elif key == "working-directory":
                     current_step.working_dir = _unquote_yaml_scalar(val)
                 elif key == "run":
+                    if current_step.run_line == 0:
+                        current_step.run_line = line
                     current_step.run_lines.append(val)
+                    current_step.run_entries.append((line, _unquote_yaml_scalar(val)))
 
         if step_flow_with_depth is not None and new_depth <= step_flow_with_depth:
             step_flow_with_depth = None
@@ -1244,9 +2230,27 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
             if indent > block_parent_indent:
                 if capturing_run_block and current_step is not None:
                     current_step.run_lines.append(raw_line)
+                    current_step.run_entries.append((lineno, raw_line))
+                    _, run_comment = _split_yaml_comment(raw_line)
+                    if run_comment:
+                        allow_match = ALLOW_DIRECTIVE_RE.search(run_comment)
+                        if (
+                            allow_match is not None
+                            and len(allow_match.group("reason").strip()) >= MIN_ALLOW_REASON_LEN
+                        ):
+                            rule_key = allow_match.group("rule").lower()
+                            if rule_key.startswith("agent-ci-"):
+                                allowances.setdefault(lineno, set()).add(rule_key)
+                elif capturing_with_key is not None and current_step is not None:
+                    prev_val = current_step.with_values.get(capturing_with_key, "")
+                    piece = raw_line.strip()
+                    current_step.with_values[capturing_with_key] = (
+                        f"{prev_val} {piece}".strip() if prev_val else piece
+                    )
                 continue
             block_parent_indent = None
             capturing_run_block = False
+            capturing_with_key = None
 
         code_part, comment_part = _split_yaml_comment(raw_line)
         if comment_part:
@@ -1596,9 +2600,11 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
                         if kv is not None:
                             key, val = kv
                             if with_indent is not None and indent > with_indent:
-                                apply_with_kv(current_step, key, val)
+                                apply_with_kv(current_step, key, val, lineno)
                                 if _is_block_scalar_indicator(val):
                                     capturing_run_block = False
+                                    capturing_with_key = key.lower()
+                                    current_step.with_values[capturing_with_key] = ""
                                     next_block_indent = indent
                             else:
                                 if step_prop_indent is None:
@@ -1647,8 +2653,13 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
                                     current_job.runs_on_items.append(_unquote_yaml_scalar(val))
                                 else:
                                     job_runs_on_indent = indent
+                            elif key == "if":
+                                current_job.job_if = _unquote_yaml_scalar(val)
                             elif key == "timeout-minutes":
                                 current_job.has_timeout_minutes = True
+                                current_job.timeout_minutes_raw = val
+                                current_job.timeout_minutes_line = lineno
+                                current_job.timeout_minutes_val = _parse_int_limit(val)
                             elif key == "environment":
                                 current_job.has_environment = True
                             elif key == "services":
@@ -1826,6 +2837,15 @@ def lint_workflow_text(text: str, rel: str, *, strict_finops: bool = False) -> l
             top_perm_scalar=top_perm_scalar,
             top_perm_items=top_perm_items,
             jobs_line=jobs_line,
+            jobs=jobs,
+        )
+    )
+
+    violations.extend(
+        _evaluate_agent_ci_rules(
+            rel=rel,
+            allowances=allowances,
+            triggers=triggers,
             jobs=jobs,
         )
     )

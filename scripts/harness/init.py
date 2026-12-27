@@ -101,8 +101,9 @@ PROJECT_NAME_PLACEHOLDER = re.compile(r'(?m)^name = "projeto-sem-nome"$')
 PACKS_PLACEHOLDER = re.compile(r"(?m)^enabled = \[\]$")
 USAGE = (
     "usage: cli.py init [--target PATH] [--profile 1|2|3] "
-    "[--packs python,node,web-ui,web-bff,research-guard,data-engineering,data-contracts,"
-    "api-contracts,bi-pbip,terraform,azure-cloud,ai-engineering,github,chatbot-agents] "
+    "[--packs python,node,web-ui,web-bff,research-guard,data-engineering,databricks,"
+    "data-contracts,api-contracts,bi-pbip,terraform,azure-cloud,ai-engineering,github,"
+    "chatbot-agents,release-craft] "
     "[--skills CSV] [--exclude-skills CSV] [--sync-config] "
     "[--catalog | --recommend] [--json] [--dry-run] [--force]"
 )

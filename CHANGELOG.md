@@ -4,6 +4,20 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.23.0] - 2026-12-27
+
+### Adicionado
+
+- **Pack opcional `databricks` (`16` packs) e gates `stdlib-only` de dados ([ADR-0068](docs/adr/0068-databricks-data-ai-first.md)):** adiciona `harness/packs/databricks/` (`pack.toml`, regra `databricks.md` e gate `dabs-sanity` em `check_dabs_sanity.py` cobrindo DABs, Serverless Compute, segredos, FinOps e streaming), cria o gate `data-contracts-sanity` (`harness/packs/data-contracts/scripts/check_data_contracts.py` para ODCS v3.x e contratos híbridos/sidecars `.sha256`), estende `scripts/harness/verify.py::glob_variants` para `requires_glob` separado por vírgula e adiciona detecção determinística em `scripts/harness/catalog.py`.
+- **Skill `standalone` `code-gardening`, integridade de testes e regras `AGENT-CI` ([ADR-0069](docs/adr/0069-code-gardening-and-test-integrity.md)):** adiciona `plugin/skills/code-gardening/` (`SKILL.md` + `references/ci-finops-and-ratchet.md` com 5 zonas *Safe Outputs*, *Reproduce-First*, *Ciclo Ratchet* e travas FinOps opt-in), o sensor `stdlib-only` `harness/packs/python/scripts/check_test_integrity.py` (registrado como `py-test-integrity` no pack `python`, `test-integrity` em `harness.toml` e seção `[test_integrity]` em `scripts/harness/config.py`) e as regras `AGENT-CI-001`..`AGENT-CI-004` em `harness/packs/github/scripts/check_github_workflows.py`.
+- **Skill `standalone` `ai-first-pipelines` e sensor `check_ai_query_guard.py` ([ADR-0070](docs/adr/0070-ai-first-pipelines.md)):** adiciona `plugin/skills/ai-first-pipelines/` (`SKILL.md` + `3` referências modulares cobrindo *Agent-Operable Data Pipelines*, Databricks `ai_query` Batch Inference, FinOps pré-voo *fail-closed*, WAP e `OWASP LLM/ASI`) e o verificador estático `stdlib-only` `scripts/harness/check_ai_query_guard.py` (`missing-fail-on-error`, `missing-output-control`, `missing-incremental-guard`).
+- **Controles de privacidade criptográfica e FinOps de contexto ([ADR-0071](docs/adr/0071-privacy-context-and-mcp-hardening.md)):** adiciona `unkeyed-pii-hash` e `deprecated-fpe-mode` (`FF3`/`FF3-1`, NIST SP 800-38G Rev. 1 2PD) em `scripts/harness/check_code_risks.py`, teto estrito `< 24000` bytes (`AGENTS_MAX_BYTES`) para `CLAUDE.md`/`CLAUDE.md` e validação de frontmatter `globs:`/`paths:` contra vazamento global silencioso em `scripts/harness/check_structure.py` e `tools/export_claude.py`.
+
+### Alterado
+
+- **Atualização 2026 de skills, regras core/packs e correção de drifts documentais:** atualiza `8` skills (`medallion-lakeflow`, `spark-delta-optimization`, `dataops-ci-cd`, `data-contracts-odcs`, `schema-drift-gatekeeper`, `mcp-governance`, `secure-rag-design`, `harness-setup`), `2` regras de packs (`data-engineering.md`, `data-contracts.md`), `spark-antipatterns` (suporte multi-formato `.py`/Databricks Source/`.ipynb`/`.sql`), `plugin/rules/ai-security.md` + `vault-graph-rag` (pseudonimização tipada `<PERSON_1>`, `Vec2Text`, *hash pinning* SHA-256 de `tools/list` e *URL Mode Elicitation* `SEP-1036`), `plugin/rules/behavior.md` (Regra da Polaridade e estabilidade de *Prompt Caching*), além de `scripts/harness/guards.py`, `scripts/harness/init.py` e `docs/harness-principles.md`.
+- **Sincronização do catálogo (`16` packs, `52` skills / `18` `standalone`) e bump para `0.23.0`:** sincroniza manifestos, documentação, exportador Claude e suíte de testes em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `CONTRIBUTING.md`, `INSTALL_WITH_AGENT.md`, `docs/CATALOG.md`, `tools/export_claude.py`, `tools/_claude_templates.py` e `CHANGELOG.md`, com refresh sancionado de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.22.0] - 2026-12-24
 
 ### Adicionado

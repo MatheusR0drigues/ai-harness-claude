@@ -159,6 +159,8 @@ SKILLS = (
     "anthropic-claude-api",
     "ecosystem-audit-triage",
     "ecosystem-delivery-orchestrator",
+    "code-gardening",
+    "ai-first-pipelines",
 )
 SUBAGENTS = (
     "researcher",
@@ -1174,14 +1176,15 @@ def test_agents_template_stays_within_150_lines() -> None:
     assert len(lines) <= AGENTS_TEMPLATE_MAX_LINES
 
 
-def test_agents_template_lists_15_packs_and_local_specialists() -> None:
-    """Requisito 7.3: template lista os 15 packs e .claude/agents/ sem especialistas globais."""
+def test_agents_template_lists_16_packs_and_local_specialists() -> None:
+    """Requisito 7.3: template lista os 16 packs e .claude/agents/ sem especialistas globais."""
     text = AGENTS_TEMPLATE_PATH.read_text(encoding="utf-8")
     assert len(text.splitlines()) <= 200
-    assert "15 disponíveis" in text
+    assert "16 disponíveis" in text
     for pack_name in sorted(config.SUPPORTED_PACKS):
         assert f"`{pack_name}`" in text, f"template CLAUDE.md missing pack `{pack_name}`"
     assert "api-contracts" in text
+    assert "databricks" in text
     assert "release-craft" in text
     assert ".claude/agents/" in text
     assert "5 subagentes core" in text
@@ -2646,3 +2649,339 @@ def test_verify_app_skill_strict_verdicts_and_blocked_contract() -> None:
     assert "dom" in lowered and "console" in lowered and "rede" in lowered
     assert "não confiável" in lowered
     assert "pii" in lowered and "screenshot" in lowered
+
+
+def test_ai_security_privacy_graphrag_and_mcp_hardening() -> None:
+    """Requisitos 3.1-3.4 e 3.6: pseudonimizacao tipada, Vec2Text, SHA-256 tools/list e SEP-1036."""
+    path = PLUGIN / "rules" / "ai-security.md"
+    data = path.read_bytes()
+    assert len(data) < 24_000, f"ai-security.md has {len(data)} bytes (must be < 24000)"
+    text = data.decode("utf-8")
+    lowered = text.lower()
+
+    for token in (
+        "<PERSON_1>",
+        "<PERSON_2>",
+        "<ORG_1>",
+        "[REDACTED]",
+        "GraphRAG",
+        "Vec2Text",
+        "tools/list",
+        "SHA-256",
+        "MCP Rug Pull",
+        "Tool Shadowing",
+        "URL Mode Elicitation",
+        "SEP-1036",
+        "2025-11-25",
+        "-32042",
+    ):
+        assert token.lower() in lowered, f"ai-security.md missing `{token}`"
+
+    assert 'mode: "url"' in lowered or "elicitation/create" in lowered
+    assert "form mode" in lowered
+    assert "proib" in lowered or "vedad" in lowered or "nunca" in lowered
+
+
+def test_vault_graph_rag_pseudonymization_and_vec2text() -> None:
+    """Requisito 3.5: pseudonimizacao tipada sem colapso em [REDACTED] e alerta Vec2Text."""
+    path = PLUGIN / "skills" / "vault-graph-rag" / "SKILL.md"
+    text = path.read_text(encoding="utf-8")
+    lowered = text.lower()
+
+    for token in ("<PERSON_1>", "<PERSON_2>", "<ORG_1>", "[REDACTED]", "Vec2Text"):
+        assert token.lower() in lowered, f"vault-graph-rag/SKILL.md missing `{token}`"
+
+
+def test_behavior_polarity_and_prompt_caching_stability() -> None:
+    """Reqs 6.1-6.4 + D6: Polaridade, KV/Prompt Cache sem troca mid-session e sem CLAUDE.md."""
+    path = PLUGIN / "rules" / "behavior.md"
+    data = path.read_bytes()
+    assert len(data) < 24_000, f"behavior.md has {len(data)} bytes (must be < 24000)"
+    text = data.decode("utf-8")
+    lowered = text.lower()
+
+    assert "regra da polaridade" in lowered
+    assert "CLAUDE.md" in text
+    assert "AGENTS.md" not in text, (
+        "Decisão D6: exported plugin/rules/behavior.md must use CLAUDE.md only"
+    )
+    assert "24000" in text or "24 000" in text
+    assert "prompt caching" in lowered or "kv/prompt cache" in lowered
+    assert "mid-session" in lowered
+    assert "100%" in text
+    assert "subagente" in lowered and ("tópico" in lowered or "fork" in lowered)
+
+
+def test_2026_medallion_lakeflow_skill_and_reference() -> None:
+    """Requisito 5.1: medallion-lakeflow 2026 (DQX v0.18, Metric Views, Unity Ontology, LGPD)."""
+    skill_dir = PLUGIN / "skills" / "medallion-lakeflow"
+    skill_path = skill_dir / "SKILL.md"
+    ref_path = skill_dir / "references" / "databricks-grounding-and-releases.md"
+    assert skill_path.is_file(), f"missing {skill_path}"
+    assert ref_path.is_file(), f"missing {ref_path}"
+
+    skill_text = skill_path.read_text(encoding="utf-8")
+    assert len(skill_text.splitlines()) <= 120, "medallion-lakeflow/SKILL.md must stay <= 120 lines"
+
+    combined = f"{skill_text}\n{ref_path.read_text(encoding='utf-8')}"
+    required = (
+        "DQX",
+        "0.18",
+        "DQEngine",
+        "apply_checks_and_split",
+        "is_data_fresh",
+        "baseline_by",
+        "baseline_over_time",
+        "[*]",
+        "Databricks Labs",
+        "ODCS",
+        "Metric Views",
+        "1.1",
+        "WITH METRICS LANGUAGE YAML",
+        "MEASURE()",
+        "Unity Ontology",
+        "Modeled",
+        "Learned",
+        "100",
+        "200",
+        "CMK",
+        "Lakeflow Connect",
+        "EXPECT",
+        "ON VIOLATION",
+        "replaceWhere",
+        "partitionOverwriteMode",
+        "NOT IN",
+        "Functional Core",
+        "Strangler Fig",
+        "SHALLOW CLONE",
+        "EXCEPT ALL",
+        "LGPD",
+        "DELETE",
+        "REORG TABLE",
+        "APPLY (PURGE)",
+        "VACUUM",
+        "AES-GCM",
+        "Parquet",
+        "Identity Vault",
+        "HMAC",
+    )
+    assert missing_terms(combined, required) == []
+
+
+def test_2026_spark_delta_optimization_and_dataops_ci_cd() -> None:
+    """Requisitos 5.2, 5.3, 7.2, 7.4, 7.5: Spark 4.x, Delta DVs, DABs, FinOps e System Tables."""
+    spark_text = (PLUGIN / "skills" / "spark-delta-optimization" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    spark_required = (
+        "pyspark.testing",
+        "assertDataFrameEqual",
+        "assertSchemaEqual",
+        "ignoreNullable=False",
+        "includeDiffRows=True",
+        "PySparkAssertionError",
+        "spark.sql.ansi.enabled",
+        "DBR 17.3",
+        "SHALLOW CLONE",
+        "VACUUM",
+        "Column Mapping",
+        "DROP FEATURE",
+        "delta.logRetentionDuration",
+        "delta.deletedFileRetentionDuration",
+        "RESTORE TABLE",
+        "replaceWhere",
+        "partitionOverwriteMode",
+        "NOT IN",
+        "REORG TABLE",
+        "APPLY (PURGE)",
+        "AES-GCM",
+        "Functional Core",
+    )
+    assert missing_terms(spark_text, spark_required) == []
+
+    dataops_text = (PLUGIN / "skills" / "dataops-ci-cd" / "SKILL.md").read_text(encoding="utf-8")
+    dataops_required = (
+        "SHALLOW CLONE",
+        "DROP TABLE IF EXISTS",
+        "TTL",
+        "7",
+        "Strangler Fig",
+        "Functional Core",
+        "EXCEPT ALL",
+        "workspace.sync_mode: immutable",
+        "fail_on_active_runs: true",
+        "dynamic_version: true",
+        "validate --strict",
+        "environment_version",
+        "autotermination_minutes",
+        "policy_id",
+        "availableNow",
+        "ignoreNullable=False",
+        "databricks_grant",
+        "databricks_grants",
+        "system.billing.usage",
+        "system.billing.list_prices",
+        "RETRACTION",
+        "RESTATEMENT",
+        "system.lakeflow.job_run_timeline",
+        "system.lakeflow.pipeline_update_timeline",
+        "delete_time IS NULL",
+        "system.access",
+    )
+    assert missing_terms(dataops_text, dataops_required) == []
+
+
+def test_2026_data_contracts_odcs_and_schema_drift_gatekeeper() -> None:
+    """Requisitos 5.4 e 5.5: ODCS v3.2.0 e schema-drift-gatekeeper integrados aos gates."""
+    odcs_text = (PLUGIN / "skills" / "data-contracts-odcs" / "SKILL.md").read_text(encoding="utf-8")
+    odcs_required = (
+        "3.2.0",
+        "application/odcs+yaml;version=3.2.0",
+        "RFC-0038",
+        "RFC-0034",
+        "semanticType",
+        "transformLogic",
+        "RFC-0041",
+        "synonyms",
+        "RFC-0050",
+        "RFC-0042",
+        "vector",
+        "RFC-0051",
+        "deprecated",
+        "DQX",
+        "Metric Views",
+        "Unity Ontology",
+        "data-contracts-sanity",
+    )
+    assert missing_terms(odcs_text, odcs_required) == []
+
+    drift_text = (PLUGIN / "skills" / "schema-drift-gatekeeper" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    drift_required = (
+        "spark-antipatterns",
+        "input_file_name",
+        "inferSchema",
+        "mergeSchema",
+        "overwriteSchema",
+        "EXPECT",
+        "ON VIOLATION",
+        "replaceWhere",
+        "partitionOverwriteMode",
+        "NOT IN",
+        "assertSchemaEqual",
+        "ignoreNullable=False",
+        "Column Mapping",
+        "schemaTrackingLocation",
+        "Metric Views",
+        "Unity Ontology",
+        ".tmdl",
+        ".pbir",
+    )
+    assert missing_terms(drift_text, drift_required) == []
+
+
+def test_2026_mcp_governance_secure_rag_and_harness_setup() -> None:
+    """Requisitos 5.6, 5.7 e 5.8: Unity Gateway MCP, RAG fail-closed e harness-setup 16 packs."""
+    mcp_text = (PLUGIN / "skills" / "mcp-governance" / "SKILL.md").read_text(encoding="utf-8")
+    mcp_required = (
+        "Unity Gateway",
+        "/ai-gateway/mcp-services/",
+        "ai-gateway",
+        "system.ai.genie_one_mcp",
+        "system.ai.dbsql",
+        "/api/2.0/mcp/",
+        "2026-07-28",
+        "OAuth 2.1",
+        "PKCE",
+        "RFC 9728",
+        "WWW-Authenticate",
+        "RFC 8707",
+        "RFC 9207",
+        "Client ID Metadata",
+        "RFC 7591",
+    )
+    assert missing_terms(mcp_text, mcp_required) == []
+
+    rag_text = (PLUGIN / "skills" / "secure-rag-design" / "SKILL.md").read_text(encoding="utf-8")
+    rag_required = (
+        "read-only",
+        "anti-injection",
+        "plano de controle",
+        "plano de dados",
+        "fail-closed",
+        "allowlist",
+        "HMAC",
+    )
+    assert missing_terms(rag_text, rag_required) == []
+
+    setup_text = (HARNESS_SETUP / "SKILL.md").read_text(encoding="utf-8")
+    setup_required = (
+        "16",
+        "databricks",
+        "dabs-sanity",
+        "data-contracts-sanity",
+        "spark-antipatterns",
+        "Metadata & Lineage as Code",
+        "Context Rot",
+    )
+    assert missing_terms(setup_text, setup_required) == []
+
+    adocao_text = ADOPTION_PATH.read_text(encoding="utf-8")
+    assert missing_terms(adocao_text, ("16", "databricks")) == []
+
+
+def test_2026_coupled_rules_data_engineering_and_data_contracts() -> None:
+    """Requisito 5.9: regras acopladas data-engineering.md e data-contracts.md < 24KB."""
+    de_rule = ROOT / "harness" / "packs" / "data-engineering" / "rules" / "data-engineering.md"
+    assert de_rule.stat().st_size < 24_000
+    de_text = de_rule.read_text(encoding="utf-8")
+    de_required = (
+        ".ipynb",
+        "outputs",
+        "250",
+        "EXPECT",
+        "ON VIOLATION",
+        "replaceWhere",
+        "partitionOverwriteMode",
+        "ignoreNullable=False",
+        "Functional Core",
+        "REORG TABLE",
+        "APPLY (PURGE)",
+        "VACUUM",
+    )
+    assert missing_terms(de_text, de_required) == []
+
+    dc_rule = ROOT / "harness" / "packs" / "data-contracts" / "rules" / "data-contracts.md"
+    assert dc_rule.stat().st_size < 24_000
+    dc_text = dc_rule.read_text(encoding="utf-8")
+    dc_required = (
+        "data-contracts-sanity",
+        "3.2.0",
+        "context",
+        "semanticType",
+        "synonyms",
+        "vector",
+        "deprecated",
+        ".sha256",
+        "OpenAPI",
+    )
+    assert missing_terms(dc_text, dc_required) == []
+
+
+def test_2026_harness_principles_and_export_claude_pack_sync() -> None:
+    """Requisito 7.1: harness-principles.md e export_claude.py sincronizam os 16 packs."""
+    principles_text = (ROOT / "docs" / "harness-principles.md").read_text(encoding="utf-8")
+    packs_section = markdown_section(principles_text, "Segurança Mecânica e Packs Opt-In")
+    assert packs_section, "docs/harness-principles.md missing `Segurança Mecânica e Packs Opt-In`"
+
+    expected_packs = sorted(config.SUPPORTED_PACKS)
+    assert len(expected_packs) == 16
+    assert "databricks" in expected_packs
+    assert "release-craft" in expected_packs
+    missing_packs = [pack for pack in expected_packs if f"`{pack}`" not in packs_section]
+    assert not missing_packs, f"docs/harness-principles.md missing packs: {missing_packs}"
+
+    export_text = (ROOT / "INSTALL_WITH_AGENT.md").read_text(encoding="utf-8")
+    assert "`16` packs" in export_text
+    assert "`52` skills" in export_text

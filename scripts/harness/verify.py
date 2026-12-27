@@ -288,8 +288,11 @@ def select_gates(gates: Sequence[Gate], fast: bool, group: str = "") -> tuple[Ga
 
 def glob_variants(pattern: str) -> frozenset[str]:
     """fnmatch patterns equivalent to `pattern` where `**/` may also match zero directories."""
-    found = {pattern}
-    pending = [pattern]
+    parts = [part.strip() for part in pattern.split(",") if part.strip()]
+    if not parts:
+        return frozenset()
+    found = set(parts)
+    pending = list(parts)
     while pending:
         current = pending.pop()
         candidates: list[str] = []

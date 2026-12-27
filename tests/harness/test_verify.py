@@ -253,6 +253,79 @@ def test_only_skipped_gates_still_pass(tmp_path: Path) -> None:
     assert report.splitlines()[0] == f"{verify.SUCCESS_BANNER} (none)"
 
 
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("**/*.py", frozenset({"**/*.py", "*.py"})),
+        ("databricks.yml", frozenset({"databricks.yml"})),
+        (
+            "databricks.yml,resources/**/*.y*ml",
+            frozenset({"databricks.yml", "resources/**/*.y*ml", "resources/*.y*ml"}),
+        ),
+        (
+            " databricks.yml , , resources/**/*.y*ml , ",
+            frozenset({"databricks.yml", "resources/**/*.y*ml", "resources/*.y*ml"}),
+        ),
+        (
+            "**/*.py,**/*.ipynb,**/*.sql",
+            frozenset({"**/*.py", "*.py", "**/*.ipynb", "*.ipynb", "**/*.sql", "*.sql"}),
+        ),
+    ],
+)
+def test_glob_variants_supports_csv_and_single_patterns(
+    pattern: str, expected: frozenset[str]
+) -> None:
+    assert verify.glob_variants(pattern) == expected
+
+
+@pytest.mark.parametrize(
+    ("pattern", "files", "expected"),
+    [
+        ("databricks.yml,resources/**/*.y*ml", ["databricks.yml"], True),
+        ("databricks.yml,resources/**/*.y*ml", ["resources/job.yml"], True),
+        ("databricks.yml,resources/**/*.y*ml", ["resources/etl/pipeline.yaml"], True),
+        ("databricks.yml,resources/**/*.y*ml", ["other/job.yml"], False),
+        (" databricks.yml , , resources/**/*.y*ml ", ["README.md"], False),
+        (" databricks.yml , , resources/**/*.y*ml ", ["resources/bundle.yaml"], True),
+        ("**/*.py,**/*.ipynb,**/*.sql", ["notebooks/etl.ipynb"], True),
+        ("**/*.py,**/*.ipynb,**/*.sql", ["sql/silver.sql"], True),
+        ("**/*.py,**/*.ipynb,**/*.sql", ["README.md"], False),
+    ],
+)
+def test_has_matching_file_supports_csv_requires_glob(
+    tmp_path: Path, pattern: str, files: list[str], expected: bool
+) -> None:
+    for rel in files:
+        touch(tmp_path, rel)
+
+    assert verify.has_matching_file(tmp_path, pattern) is expected
+
+
+def test_run_gates_csv_requires_glob_skips_and_triggers(tmp_path: Path) -> None:
+    pattern = "databricks.yml,resources/**/*.y*ml"
+    gates = (gate("secrets"), gate("dabs-sanity", group="stack", requires_glob=pattern))
+
+    touch(tmp_path, "README.md")
+    skip_runner = FakeRunner()
+    ok_skip, report_skip = verify.run_gates(gates, skip_runner, root=tmp_path)
+
+    assert ok_skip
+    assert skip_runner.ran == ["secrets"]
+    assert report_skip.splitlines() == [
+        f"{verify.SUCCESS_BANNER} (secrets)",
+        f"SKIPPED: dabs-sanity (requires_glob {pattern} matched no file)",
+    ]
+
+    touch(tmp_path, "resources/jobs/nightly.yaml")
+    run_runner = FakeRunner({"dabs-sanity": RunResult(1, "invalid dab")})
+    ok_run, report_run = verify.run_gates(gates, run_runner, root=tmp_path)
+
+    assert not ok_run
+    assert run_runner.ran == ["secrets", "dabs-sanity"]
+    assert "GATE FAILED: dabs-sanity" in report_run
+    assert "SKIPPED" not in report_run
+
+
 def write_config(tmp_path: Path, groups: Sequence[str], extra: str = "") -> Path:
     """Core-group gates go to harness/core.toml, the others to harness.toml (ADR-0011)."""
 

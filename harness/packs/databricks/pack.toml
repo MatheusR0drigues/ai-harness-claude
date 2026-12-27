@@ -1,0 +1,19 @@
+[pack]
+name = "databricks"
+description = "Plataforma Databricks Lakehouse: Unity Catalog, DABs, Serverless, FinOps, LGPD em Delta Lake e System Tables."
+rules = ["rules/databricks.md"]
+skills = [
+  "dataops-ci-cd",
+  "medallion-lakeflow",
+  "spark-delta-optimization",
+]
+recommended_mcps = ["databricks-devhub-docs", "databricks-unity-gateway"]
+
+[[gates]]
+name = "dabs-sanity"
+command = ["python", "harness/packs/databricks/scripts/check_dabs_sanity.py"]
+hint = "Remova segredos literais e caminhos dbfs:/, fixe environment_version (sem pyspark) e environment_key/cluster em tarefas Python, limite autotermination_minutes (ou defina policy_id) e evite continuous: true sem justificativa."
+group = "stack"
+fast = true
+timeout = 120
+requires_glob = "databricks.yml,resources/**/*.y*ml"

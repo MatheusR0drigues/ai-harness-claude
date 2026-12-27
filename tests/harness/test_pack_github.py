@@ -3885,3 +3885,997 @@ def test_universal_block_scalars_and_yaml12_indicators(
         assert f"[{expected_rule}]" in out, out
     else:
         assert "[no-tab]" not in out, out
+
+
+def test_agent_ci_rules_preserve_existing_rules_and_allow_directive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mod = _load_module()
+
+    # 1. Stdlib-only verification via AST
+    tree = ast.parse(SCRIPT_PATH.read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".", 1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported.add(node.module.split(".", 1)[0])
+    assert [name for name in sorted(imported) if name not in sys.stdlib_module_names] == []
+
+    # 2. Existing 5 security rules remain active
+    sec_wf = """\
+name: sec-check
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+\techo "tab"
+"""
+    sec_rules = {v.rule for v in mod.lint_workflow_text(sec_wf, ".github/workflows/sec.yml")}
+    assert {
+        "no-tab",
+        "unpinned-action",
+        "missing-permissions",
+        "checkout-persist-credentials",
+    } <= sec_rules
+
+    write_all_wf = f"""\
+name: write-all-check
+on: [push]
+permissions: write-all
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+"""
+    assert "permissions-write-all" in {
+        v.rule for v in mod.lint_workflow_text(write_all_wf, ".github/workflows/wa.yml")
+    }
+
+    # 3. Existing FINOPS-001..FINOPS-010 rules remain active
+    finops_ci_wf = f"""\
+name: ci-finops
+on:
+  push:
+  pull_request:
+    paths: ["src/**"]
+  schedule:
+    - cron: "0 * * * *"
+permissions: read-all
+jobs:
+  j1:
+    runs-on: windows-latest
+    steps:
+      - uses: astral-sh/setup-uv@{SHA40_ALT}
+      - uses: actions/upload-artifact@{SHA40}
+        with:
+          name: playwright-trace
+  j2:
+    runs-on: windows-latest
+    steps:
+      - run: echo "j2"
+  j3:
+    runs-on: windows-latest
+    steps:
+      - run: echo "j3"
+"""
+    finops_rules = {
+        v.rule
+        for v in mod.lint_workflow_text(
+            finops_ci_wf, ".github/workflows/ci-finops.yml", strict_finops=True
+        )
+    }
+    assert {
+        "FINOPS-001",
+        "FINOPS-002",
+        "FINOPS-003",
+        "FINOPS-005",
+        "FINOPS-006",
+        "FINOPS-007",
+        "FINOPS-008",
+        "FINOPS-009",
+        "FINOPS-010",
+    } <= finops_rules
+
+    finops_deploy_wf = f"""\
+name: deploy-app
+on: [push]
+permissions: read-all
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+"""
+    assert "FINOPS-004" in {
+        v.rule for v in mod.lint_workflow_text(finops_deploy_wf, ".github/workflows/deploy.yml")
+    }
+
+    # 4. Auditable allow directives for AGENT-CI-001..AGENT-CI-004 (>= 3 chars vs < 3 chars)
+    allow_001_ok = f"""\
+name: allow-001-ok
+on:
+  pull_request_target:
+permissions: read-all
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      # workflow-lint: allow AGENT-CI-001 - isolated sandbox runner
+      - run: claude -p "review" --max-turns 3 --max-budget-usd 1.0
+"""
+    assert [
+        v
+        for v in mod.lint_workflow_text(allow_001_ok, ".github/workflows/a1.yml")
+        if v.rule == "AGENT-CI-001"
+    ] == []
+
+    allow_001_short = allow_001_ok.replace("isolated sandbox runner", "ok")
+    assert [
+        v.rule
+        for v in mod.lint_workflow_text(allow_001_short, ".github/workflows/a1b.yml")
+        if v.rule == "AGENT-CI-001"
+    ] == ["AGENT-CI-001"]
+
+    allow_002_ok = """\
+name: allow-002-ok
+on:
+  workflow_dispatch:
+permissions: read-all
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # workflow-lint: allow AGENT-CI-002 - ephemeral container sandbox
+      - run: claude --yolo -p "audit" --max-turns 3 --max-budget-usd 1.0
+"""
+    assert [
+        v
+        for v in mod.lint_workflow_text(allow_002_ok, ".github/workflows/a2.yml")
+        if v.rule == "AGENT-CI-002"
+    ] == []
+
+    allow_002_short = allow_002_ok.replace("ephemeral container sandbox", "no")
+    assert [
+        v.rule
+        for v in mod.lint_workflow_text(allow_002_short, ".github/workflows/a2b.yml")
+        if v.rule == "AGENT-CI-002"
+    ] == ["AGENT-CI-002"]
+
+    allow_003_004_ok = """\
+name: allow-003-004-ok
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    # workflow-lint: allow AGENT-CI-003 - approved fixed quota
+    timeout-minutes: 20
+    steps:
+      # workflow-lint: allow AGENT-CI-004 - weekly baseline scan always runs
+      - run: claude -p "audit"
+"""
+    code, out = _run_lint(
+        tmp_path, monkeypatch, capsys, "allow34.yml", allow_003_004_ok, strict=True
+    )
+    assert "AGENT-CI-003" not in out, out
+    assert "AGENT-CI-004" not in out, out
+    # AGENT-CI-002 still blocks claude -p without turns/budget unless explicitly allowed
+    assert code == 1 and "[AGENT-CI-002]" in out, out
+
+    allow_003_004_short = allow_003_004_ok.replace("approved fixed quota", "ok").replace(
+        "weekly baseline scan always runs", "ok"
+    )
+    short_rules = {
+        v.rule for v in mod.lint_workflow_text(allow_003_004_short, ".github/workflows/a34b.yml")
+    }
+    assert {"AGENT-CI-002", "AGENT-CI-003", "AGENT-CI-004"} <= short_rules
+
+
+@pytest.mark.parametrize(
+    ("step_block", "case_id"),
+    [
+        ('run: claude -p "review" --max-turns 3 --max-budget-usd 1.0', "cli_claude"),
+        ("run: codex exec review", "cli_codex"),
+        ("run: aider --message fix", "cli_aider"),
+        ("run: gemini -p review", "cli_gemini"),
+        ("run: copilot suggest", "cli_copilot"),
+        ("run: openhands --task fix", "cli_openhands"),
+        ("run: swe-agent run", "cli_swe_agent"),
+        (f"uses: anthropics/claude-code-action@{SHA40}", "action_claude"),
+        (f"uses: openai/codex-action@{SHA40}", "action_codex"),
+        (f"uses: google-github-actions/run-gemini-cli@{SHA40}", "action_gemini"),
+    ],
+)
+def test_agent_ci_001_pull_request_target_with_agent_requires_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    step_block: str,
+    case_id: str,
+) -> None:
+    unprotected_wf = f"""\
+name: pr-target-{case_id}
+on:
+  pull_request_target:
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - {step_block}
+"""
+    code, out = _run_lint(tmp_path, monkeypatch, capsys, "prt_bad.yml", unprotected_wf)
+    assert code == 1, out
+    assert "[AGENT-CI-001]" in out, out
+    assert "[warning] [AGENT-CI-001]" not in out, out
+
+    guarded_variants = [
+        f"""\
+name: pr-target-env-{case_id}
+on:
+  pull_request_target:
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ai-review
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - {step_block}
+""",
+        f"""\
+name: pr-target-job-if-assoc-{case_id}
+on:
+  pull_request_target:
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: github.event.pull_request.author_association == 'MEMBER'
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - {step_block}
+""",
+        f"""\
+name: pr-target-step-if-actor-{case_id}
+on:
+  pull_request_target:
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - if: github.actor == 'trusted-maintainer'
+        {step_block}
+""",
+        f"""\
+name: pr-target-job-if-triggering-actor-{case_id}
+on:
+  pull_request_target:
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: github.triggering_actor == 'trusted-maintainer'
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - {step_block}
+""",
+        f"""\
+name: pr-target-job-if-same-repo-{case_id}
+on:
+  pull_request_target:
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - {step_block}
+""",
+    ]
+    mod = _load_module()
+    for idx, guarded_wf in enumerate(guarded_variants):
+        violations = [
+            v
+            for v in mod.lint_workflow_text(guarded_wf, f".github/workflows/ok_{idx}.yml")
+            if v.rule == "AGENT-CI-001"
+        ]
+        assert violations == [], f"unexpected AGENT-CI-001 in variant {idx}: {violations}"
+
+
+@pytest.mark.parametrize(
+    ("trigger_yaml", "run_cmd"),
+    [
+        ("on: [push]", "claude --yolo -p 'review' --max-turns 5 --max-budget-usd 1.50"),
+        (
+            "on: [workflow_dispatch]",
+            "claude --dangerously-skip-permissions -p 'fix' --max-turns 5 --max-budget-usd 1.50",
+        ),
+        ("on: [workflow_dispatch]", "codex --full-auto exec 'fix'"),
+        ("on: [push]", "aider --auto-approve --message 'fix'"),
+        ("on: [workflow_dispatch]", 'claude -p "review"'),
+        ("on: [workflow_dispatch]", 'claude --print "review" --max-turns 5'),
+        ("on: [workflow_dispatch]", 'claude -p "review" --max-budget-usd 1.50'),
+        ("on: [workflow_dispatch]", 'claude -p "review" --max-turns 0 --max-budget-usd 1.50'),
+        ("on: [workflow_dispatch]", 'claude -p "review" --max-turns 5 --max-budget-usd 0'),
+    ],
+)
+def test_agent_ci_002_blocks_yolo_flags_and_unbounded_headless_claude(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    trigger_yaml: str,
+    run_cmd: str,
+) -> None:
+    wf_bad = f"""\
+name: agent-002-bad
+{trigger_yaml}
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: {run_cmd}
+"""
+    code, out = _run_lint(tmp_path, monkeypatch, capsys, "bad002.yml", wf_bad)
+    assert code == 1, out
+    assert "[AGENT-CI-002]" in out, out
+    assert "[warning] [AGENT-CI-002]" not in out, out
+
+
+def test_agent_ci_002_valid_and_anti_false_positives(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mod = _load_module()
+
+    wf_valid = """\
+name: agent-002-ok
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: claude -p "review" --max-turns 5 --max-budget-usd 1.50
+      - run: |
+          # claude --yolo
+          echo "claude -p"
+          echo "gemini --yolo"
+          uv run python tools/export_claude.py --output "$RUNNER_TEMP/ai-harness-claude" --clean
+"""
+    code, out = _run_lint(tmp_path, monkeypatch, capsys, "ok002.yml", wf_valid, strict=True)
+    assert code == 0, out
+    assert "AGENT-CI-" not in out, out
+
+    sync_claude_path = config.REPO_ROOT / ".github" / "workflows" / "sync-claude.yml"
+    if sync_claude_path.is_file():
+        sync_claude_text = sync_claude_path.read_text(encoding="utf-8")
+        sync_violations = [
+            v
+            for v in mod.lint_workflow_text(
+                sync_claude_text, ".github/workflows/sync-claude.yml", strict_finops=True
+            )
+            if v.rule.startswith("AGENT-CI-")
+        ]
+        assert sync_violations == [], sync_violations
+
+
+@pytest.mark.parametrize(
+    ("timeout_line", "agent_step", "expected_substrings"),
+    [
+        (
+            "",
+            '      - run: claude -p "garden" --max-turns 5 --max-budget-usd 2.0',
+            ("timeout-minutes",),
+        ),
+        (
+            "    timeout-minutes: 20\n",
+            '      - run: claude -p "garden" --max-turns 5 --max-budget-usd 2.0',
+            ("timeout-minutes", "15"),
+        ),
+        (
+            "    timeout-minutes: 15\n",
+            '      - run: claude -p "garden" --max-budget-usd 2.0',
+            ("--max-turns",),
+        ),
+        (
+            "    timeout-minutes: 15\n",
+            '      - run: claude -p "garden" --max-turns 0 --max-budget-usd 2.0',
+            ("--max-turns",),
+        ),
+        (
+            "    timeout-minutes: 15\n",
+            '      - run: claude -p "garden" --max-turns 5',
+            ("--max-budget-usd",),
+        ),
+        (
+            "    timeout-minutes: 15\n",
+            '      - run: claude -p "garden" --max-turns 5 --max-budget-usd 0',
+            ("--max-budget-usd",),
+        ),
+        (
+            "",
+            f"      - uses: anthropics/claude-code-action@{SHA40}",
+            ("timeout-minutes", "--max-turns", "--max-budget-usd"),
+        ),
+    ],
+)
+def test_agent_ci_003_schedule_agent_requires_timeout_turns_and_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    timeout_line: str,
+    agent_step: str,
+    expected_substrings: tuple[str, ...],
+) -> None:
+    wf_bad = f"""\
+name: schedule-bad
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+{timeout_line}    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: git rev-list --count --since="7 days ago" HEAD
+{agent_step}
+"""
+    code, out = _run_lint(tmp_path, monkeypatch, capsys, "sched_bad.yml", wf_bad)
+    assert code == 1, out
+    assert "[AGENT-CI-003]" in out, out
+    agent_ci_003_lines = [line for line in out.splitlines() if "[AGENT-CI-003]" in line]
+    assert agent_ci_003_lines, out
+    for expected in expected_substrings:
+        assert any(expected in line for line in agent_ci_003_lines), (expected, agent_ci_003_lines)
+
+    valid_variants = [
+        f"""\
+name: schedule-ok-cli
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: git rev-list --count --since="7 days ago" HEAD
+      - run: claude -p "garden" --max-turns 5 --max-budget-usd 2.0
+""",
+        f"""\
+name: schedule-ok-with-dash
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: git rev-list --count --since="7 days ago" HEAD
+      - uses: anthropics/claude-code-action@{SHA40}
+        with:
+          max-turns: "5"
+          max-budget-usd: "2.0"
+""",
+        f"""\
+name: schedule-ok-with-underscore
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: git rev-list --count --since="7 days ago" HEAD
+      - uses: anthropics/claude-code-action@{SHA40}
+        with:
+          max_turns: 5
+          max_budget_usd: 2.0
+""",
+        f"""\
+name: schedule-ok-claude-args
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: git rev-list --count --since="7 days ago" HEAD
+      - uses: anthropics/claude-code-action@{SHA40}
+        with:
+          claude_args: "--max-turns 5 --max-budget-usd 2.0"
+""",
+    ]
+    mod = _load_module()
+    for idx, wf_ok in enumerate(valid_variants):
+        violations = mod.lint_workflow_text(
+            wf_ok, f".github/workflows/ok_{idx}.yml", strict_finops=True
+        )
+        assert violations == [], f"variant {idx} failed: {violations}"
+
+
+def test_agent_ci_004_schedule_agent_requires_zero_audit_skip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wf_missing_skip = f"""\
+name: schedule-no-skip
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: claude -p "garden" --max-turns 5 --max-budget-usd 2.0
+"""
+    code, out = _run_lint(tmp_path / "bad", monkeypatch, capsys, "no_skip.yml", wf_missing_skip)
+    assert code == 1, out
+    assert "[AGENT-CI-004]" in out, out
+    assert "[warning] [AGENT-CI-004]" not in out, out
+
+    wf_same_job_prev_step = f"""\
+name: schedule-prev-step-skip
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - name: Zero-Audit Skip
+        run: |
+          COMMITS=$(git rev-list --count --since="7 days ago" HEAD)
+          if [ "$COMMITS" -eq 0 ]; then exit 0; fi
+      - run: claude -p "garden" --max-turns 5 --max-budget-usd 2.0
+"""
+    code_prev, out_prev = _run_lint(
+        tmp_path / "prev",
+        monkeypatch,
+        capsys,
+        "prev_step_skip.yml",
+        wf_same_job_prev_step,
+        strict=True,
+    )
+    assert code_prev == 0, out_prev
+
+    wf_needs_job_skip = f"""\
+name: schedule-needs-job-skip
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: git rev-list --count --since="7 days ago" HEAD
+  garden:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: claude -p "garden" --max-turns 5 --max-budget-usd 2.0
+"""
+    code_needs, out_needs = _run_lint(
+        tmp_path / "needs",
+        monkeypatch,
+        capsys,
+        "needs_skip.yml",
+        wf_needs_job_skip,
+        strict=True,
+    )
+    assert code_needs == 0, out_needs
+
+
+def test_zero_audit_skip_adversarial_input_linear_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    adversarial_cmd = ("git " * 200) + ("rev-list " * 200) + "end"
+    wf_adversarial = f"""\
+name: schedule-adversarial-skip
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: {adversarial_cmd}
+      - run: claude -p "garden" --max-turns 5 --max-budget-usd 2.0
+"""
+    code, out = _run_lint(tmp_path / "adv", monkeypatch, capsys, "adv.yml", wf_adversarial)
+    assert code == 1, out
+    assert "[AGENT-CI-004]" in out, out
+
+    wf_echo_fake_skip = f"""\
+name: schedule-echo-fake-skip
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: echo "git rev-list --count --since='7 days ago' HEAD"
+      - run: claude -p "garden" --max-turns 5 --max-budget-usd 2.0
+"""
+    code_echo, out_echo = _run_lint(
+        tmp_path / "echo_fake", monkeypatch, capsys, "echo_fake.yml", wf_echo_fake_skip
+    )
+    assert code_echo == 1, out_echo
+    assert "[AGENT-CI-004]" in out_echo, out_echo
+
+
+@pytest.mark.parametrize(
+    ("action_ref", "with_key", "with_val"),
+    [
+        (
+            f"anthropics/claude-code-action@{SHA40}",
+            "claude_args",
+            "--dangerously-skip-permissions --max-turns 5 --max-budget-usd 1.0",
+        ),
+        (
+            f"anthropics/claude-code-action@{SHA40}",
+            "claude-args",
+            "--yolo --max-turns 5 --max-budget-usd 1.0",
+        ),
+        (
+            f"openai/codex-action@{SHA40}",
+            "args",
+            "--full-auto",
+        ),
+        (
+            f"google-github-actions/run-gemini-cli@{SHA40}",
+            "extra_args",
+            "--yolo",
+        ),
+        (
+            f"google-github-actions/run-gemini-cli@{SHA40}",
+            "extra-args",
+            "--auto-approve",
+        ),
+        (
+            f"openai/codex-action@{SHA40}",
+            "cli_args",
+            "--full-auto",
+        ),
+        (
+            f"openai/codex-action@{SHA40}",
+            "cli-args",
+            "--yolo",
+        ),
+        (
+            f"all-hands-ai/openhands@{SHA40}",
+            "flags",
+            "--auto-approve",
+        ),
+        (
+            f"swe-agent/action@{SHA40}",
+            "command",
+            "swe-agent --yolo run",
+        ),
+    ],
+)
+def test_agent_ci_002_blocks_forbidden_flags_in_official_action_with_args(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    action_ref: str,
+    with_key: str,
+    with_val: str,
+) -> None:
+    wf = f"""\
+name: action-with-yolo
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: {action_ref}
+        with:
+          {with_key}: "{with_val}"
+"""
+    code, out = _run_lint(tmp_path, monkeypatch, capsys, "action_yolo.yml", wf)
+    assert code == 1, out
+    assert "[AGENT-CI-002]" in out, out
+    assert "[warning] [AGENT-CI-002]" not in out, out
+
+
+def test_agent_ci_shell_bypass_regressions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 1. Command substitution inside echo -> AGENT-CI-002
+    wf_echo_sub = """\
+name: bypass-echo-sub
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: echo $(claude --yolo -p "fix")
+"""
+    code1, out1 = _run_lint(tmp_path / "b1", monkeypatch, capsys, "b1.yml", wf_echo_sub)
+    assert code1 == 1 and "[AGENT-CI-002]" in out1, out1
+
+    # 1b. Backtick command substitution inside printf -> AGENT-CI-002
+    wf_backtick = """\
+name: bypass-backtick
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: printf "%s" `claude --yolo -p "fix"`
+"""
+    code1b, out1b = _run_lint(tmp_path / "b1b", monkeypatch, capsys, "b1b.yml", wf_backtick)
+    assert code1b == 1 and "[AGENT-CI-002]" in out1b, out1b
+
+    # 2. Subshell grouping (claude -p "fix") on schedule without timeout/turns/budget/skip
+    wf_subshell_sched = """\
+name: bypass-subshell-sched
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: (claude -p "fix")
+"""
+    code2, out2 = _run_lint(tmp_path / "b2", monkeypatch, capsys, "b2.yml", wf_subshell_sched)
+    assert code2 == 1, out2
+    assert "[AGENT-CI-002]" in out2, out2
+    assert "[AGENT-CI-003]" in out2, out2
+    assert "[AGENT-CI-004]" in out2, out2
+
+    # 3. Control-flow prefix: if claude -p "fix"; then echo ok; fi -> AGENT-CI-002
+    wf_if_flow = """\
+name: bypass-if-flow
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: if claude -p "fix"; then echo ok; fi
+"""
+    code3, out3 = _run_lint(tmp_path / "b3", monkeypatch, capsys, "b3.yml", wf_if_flow)
+    assert code3 == 1 and "[AGENT-CI-002]" in out3, out3
+
+    # 4. Assignment with command substitution on pull_request_target -> AGENT-CI-001
+    wf_assign_prt = f"""\
+name: bypass-assign-prt
+on:
+  pull_request_target:
+permissions: read-all
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: OUT=$(claude -p "review" --max-turns 3 --max-budget-usd 1.0)
+"""
+    code4, out4 = _run_lint(tmp_path / "b4", monkeypatch, capsys, "b4.yml", wf_assign_prt)
+    assert code4 == 1 and "[AGENT-CI-001]" in out4, out4
+
+    # 5. Subshell bash -c / sh -lc / bash -ceu -> AGENT-CI-002
+    for idx, shell_cmd in enumerate(
+        (
+            """bash -c 'claude --dangerously-skip-permissions -p "fix"'""",
+            """sh -lc 'claude --yolo -p "fix"'""",
+            """bash -ceu 'claude -p "fix"'""",
+        )
+    ):
+        wf_bash = f"""\
+name: bypass-bash-{idx}
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: {shell_cmd}
+"""
+        code5, out5 = _run_lint(
+            tmp_path / f"b5_{idx}", monkeypatch, capsys, f"b5_{idx}.yml", wf_bash
+        )
+        assert code5 == 1 and "[AGENT-CI-002]" in out5, (shell_cmd, out5)
+
+    # 6. Deeply nested bash -c does not recurse infinitely
+    wf_deep = """\
+name: deep-subshell
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: bash -c "bash -c 'bash -c \"bash -c \\'bash -c echo ok\\'\"'"
+"""
+    code_deep, out_deep = _run_lint(tmp_path / "deep", monkeypatch, capsys, "deep.yml", wf_deep)
+    assert code_deep == 0, out_deep
+
+
+def test_agent_ci_002_allow_scope_iac_auto_approve_and_per_invocation_003(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 1. Line 1 or on: allow directive MUST NOT suppress AGENT-CI-002
+    wf_line1_allow = """\
+# workflow-lint: allow AGENT-CI-002 - blanket file suppression should be rejected
+name: blanket-allow-002
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: claude --yolo -p "audit" --max-turns 3 --max-budget-usd 1.0
+"""
+    code_l1, out_l1 = _run_lint(tmp_path / "l1", monkeypatch, capsys, "l1.yml", wf_line1_allow)
+    assert code_l1 == 1 and "[AGENT-CI-002]" in out_l1, out_l1
+
+    # 2. IaC commands with --auto-approve MUST NOT trigger AGENT-CI-002
+    wf_iac = """\
+name: iac-apply
+on: [workflow_dispatch]
+permissions: read-all
+jobs:
+  infra:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: |
+          terraform apply --auto-approve
+          tofu apply --auto-approve
+"""
+    code_iac, out_iac = _run_lint(
+        tmp_path / "iac", monkeypatch, capsys, "iac.yml", wf_iac, strict=True
+    )
+    assert code_iac == 0, out_iac
+    assert "AGENT-CI-" not in out_iac, out_iac
+
+    # 3. AGENT-CI-003 checks --max-turns and --max-budget-usd per agent invocation in a step
+    wf_multi_inv = f"""\
+name: schedule-multi-invocation
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+permissions: read-all
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@{SHA40}
+        with:
+          persist-credentials: false
+      - run: git rev-list --count --since="7 days ago" HEAD
+      - run: |
+          claude -p "first" --max-turns 5 --max-budget-usd 1.0
+          codex exec "second unbounded invocation"
+"""
+    code_multi, out_multi = _run_lint(
+        tmp_path / "multi", monkeypatch, capsys, "multi.yml", wf_multi_inv
+    )
+    assert code_multi == 1, out_multi
+    assert "[AGENT-CI-003]" in out_multi, out_multi

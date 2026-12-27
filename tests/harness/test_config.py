@@ -1,9 +1,12 @@
 """Tests for the harness.toml and harness/core.toml loader (scripts/harness/config.py)."""
 
+import re
 from pathlib import Path
 
 import check_structure
 import config
+import guards
+import init
 import pytest
 from config import ConfigError, Gate
 from config_fixtures import write_core, write_pack
@@ -633,6 +636,7 @@ def test_new_packs_ai_engineering_and_github() -> None:
             "web-bff",
             "research-guard",
             "data-engineering",
+            "databricks",
             "data-contracts",
             "bi-pbip",
             "terraform",
@@ -863,18 +867,19 @@ def test_load_catalog_validates_canonical_manifest() -> None:
         "pr-impact-analysis",
         "create-specialist",
     )
-    assert len(config.SUPPORTED_PACKS) == 15
+    assert len(config.SUPPORTED_PACKS) == 16
+    assert "databricks" in config.SUPPORTED_PACKS
     assert set(catalog.packs) == config.SUPPORTED_PACKS
 
     skill_dirs = {p.name for p in (config.REPO_ROOT / "plugin" / "skills").iterdir() if p.is_dir()}
-    assert len(skill_dirs) == 50
+    assert len(skill_dirs) == 52
     assert set(catalog.skills) == skill_dirs
 
     core_skills = {k for k, v in catalog.skills.items() if v.regime == "core"}
     assert core_skills == check_structure.CORE_SKILL_NAMES
     assert len(core_skills) == 6
     standalone_skills = {k for k, v in catalog.skills.items() if v.regime == "standalone"}
-    assert len(standalone_skills) == 16
+    assert len(standalone_skills) == 18
     assert catalog.skills["harness-setup"].regime == "meta"
     assert catalog.skills["dataops-ci-cd"].regime == "standalone"
     assert catalog.skills["pr-via-rest-api"].regime == "standalone"
@@ -928,15 +933,15 @@ def test_load_catalog_validates_canonical_manifest() -> None:
 
 
 def test_catalog_has_50_skills_and_24_constellation() -> None:
-    """Requisitos 2.4, 3.4 e 7.1: catalogo declara 50 skills (24 constellation, 16 standalone)."""
+    """Requisitos 2.4, 3.4 e 7.1: catalogo declara 52 skills (24 constellation, 18 standalone)."""
     catalog = config.load_catalog(config.REPO_ROOT)
 
-    assert len(catalog.skills) == 50
+    assert len(catalog.skills) == 52
     regimes = [entry.regime for entry in catalog.skills.values()]
     assert regimes.count("core") == 6
     assert regimes.count("profile") == 3
     assert regimes.count("constellation") == 24
-    assert regimes.count("standalone") == 16
+    assert regimes.count("standalone") == 18
     assert regimes.count("meta") == 1
 
     azure_skill = catalog.skills["azure-terraform-waf"]
@@ -1380,3 +1385,79 @@ def test_ecosystem_rejects_owned_and_consumed_edge_overlap(tmp_path: Path) -> No
 def test_ecosystem_requires_role_when_new_keys_present(tmp_path: Path, body: str) -> None:
     with pytest.raises(ConfigError, match=r"ecosystem\.role is required"):
         config.load(write(tmp_path, body))
+
+
+def test_test_integrity_section_is_parsed(tmp_path: Path) -> None:
+    text = (
+        '[test_integrity]\ninclude = ["tests/**"]\n'
+        'exempt_paths = ["tests/legacy/"]\n'
+        'protected_fixtures = ["tests/golden/**"]\n'
+    )
+
+    cfg = config.load(write(tmp_path, text))
+
+    assert cfg.test_integrity == config.TestIntegritySettings(
+        include=("tests/**",),
+        exempt_paths=("tests/legacy/",),
+        protected_fixtures=("tests/golden/**",),
+    )
+
+
+def test_test_integrity_section_defaults_empty(tmp_path: Path) -> None:
+    cfg = config.load(write(tmp_path, VALID))
+
+    assert cfg.test_integrity == config.TestIntegritySettings()
+    assert cfg.test_integrity.include == ()
+    assert cfg.test_integrity.exempt_paths == ()
+    assert cfg.test_integrity.protected_fixtures == ()
+
+
+def test_test_integrity_unknown_key_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"test_integrity: unknown key `unknown`"):
+        config.load(write(tmp_path, "[test_integrity]\nunknown = []\n"))
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (
+            '[test_integrity]\nprotected_fixtures = "tests/golden/**"\n',
+            r"test_integrity\.protected_fixtures",
+        ),
+        (
+            '[test_integrity]\nprotected_fixtures = [""]\n',
+            r"test_integrity\.protected_fixtures",
+        ),
+        (
+            '[test_integrity]\nprotected_fixtures = ["   "]\n',
+            r"test_integrity\.protected_fixtures",
+        ),
+        ('test_integrity = "bad"\n', "test_integrity must be a table"),
+    ],
+)
+def test_test_integrity_invalid_field_types_are_rejected(
+    tmp_path: Path, body: str, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        config.load(write(tmp_path, body))
+
+
+def test_guards_docstring_reflects_all_and_confirm_counts() -> None:
+    doc = guards.__doc__ or ""
+    assert "All eight core guards" not in doc
+    assert str(len(guards.ALL)) in doc
+    assert str(len(guards.CONFIRM)) in doc
+    assert str(len(guards.ALL) + len(guards.CONFIRM)) in doc
+    assert "ALL" in doc
+    assert "CONFIRM" in doc
+    assert "required_guards" in doc
+
+
+def test_init_usage_lists_all_supported_packs() -> None:
+    match = re.search(r"\[--packs ([^\]]+)\]", init.USAGE)
+    assert match is not None
+    listed_packs = [item.strip() for item in match.group(1).split(",") if item.strip()]
+    assert len(listed_packs) == len(config.SUPPORTED_PACKS) == 16
+    assert set(listed_packs) == config.SUPPORTED_PACKS
+    assert "release-craft" in listed_packs
+    assert "databricks" in listed_packs

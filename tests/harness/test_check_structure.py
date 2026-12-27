@@ -126,6 +126,9 @@ def test_skill_folder_without_skill_md_is_reported(tmp_path: Path) -> None:
         ("---\ntrigger: sometimes\n---\n", "trigger is forbidden"),
         ("---\nglobs: tests/**\n---\n", "globs is forbidden"),
         ("---\npaths: []\n---\n", "paths must be a non-empty list"),
+        ('---\npaths:\n  - ""\n---\n', "paths contains an empty item"),
+        ("---\npaths:\n  - **/*.py\n---\n", "must be quoted"),
+        ("---\npaths: [**/*.py]\n---\n", "must be quoted"),
     ],
 )
 def test_invalid_rule_is_reported(tmp_path: Path, text: str, message: str) -> None:
@@ -259,6 +262,22 @@ def test_imported_file_over_200_lines_fails(tmp_path: Path, long_file: str) -> N
 
     assert len(errors) == 1
     assert errors[0].startswith(f"{long_file}: {lines} lines; the limit is {cs.AGENTS_MAX_LINES}.")
+
+
+def test_claude_md_over_24000_bytes_fails(tmp_path: Path) -> None:
+    base = f"# CLAUDE.md\n\n{SECTIONS}\n"
+    below = base + "x" * (cs.AGENTS_MAX_BYTES - len(base.encode("utf-8")) - 2) + "\n"
+    assert len(below.encode("utf-8")) == cs.AGENTS_MAX_BYTES - 1
+    write(tmp_path, "CLAUDE.md", below)
+    assert cs.check_agents_md(tmp_path) == []
+
+    at_cap = base + "x" * (cs.AGENTS_MAX_BYTES - len(base.encode("utf-8")) - 1) + "\n"
+    assert len(at_cap.encode("utf-8")) == cs.AGENTS_MAX_BYTES
+    write(tmp_path, "CLAUDE.md", at_cap)
+    errors = cs.check_agents_md(tmp_path)
+    assert len(errors) == 1
+    assert "24000 bytes" in errors[0]
+    assert ".agents/rules" not in errors[0]
 
 
 def test_recursive_claude_rules_and_dotdir_hooks(tmp_path: Path) -> None:

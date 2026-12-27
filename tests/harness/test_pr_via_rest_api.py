@@ -74,10 +74,10 @@ def test_create_pr_success_auto_head_and_repo(
 
     def fake_opener(request: object, *, timeout: int, context: ssl.SSLContext) -> _FakeResponse:
         req = request
-        captured["url"] = req.full_url  # type: ignore[attr-defined]
-        captured["method"] = req.get_method()  # type: ignore[attr-defined]
-        captured["headers"] = dict(req.header_items())  # type: ignore[attr-defined]
-        captured["body"] = json.loads(req.data.decode("utf-8"))  # type: ignore[attr-defined]
+        captured["url"] = req.full_url  # type: ignore[attr-defined]  # opener stub types request as object
+        captured["method"] = req.get_method()  # type: ignore[attr-defined]  # opener stub types request as object
+        captured["headers"] = dict(req.header_items())  # type: ignore[attr-defined]  # opener stub types request as object
+        captured["body"] = json.loads(req.data.decode("utf-8"))  # type: ignore[attr-defined]  # opener stub types request as object
         captured["timeout"] = timeout
         captured["verify_mode"] = context.verify_mode
         return _FakeResponse({"number": 42, "html_url": "https://github.com/acme/repo/pull/42"})
@@ -122,7 +122,7 @@ def test_create_pr_reads_body_file(tmp_path: Path) -> None:
     seen_body: list[str] = []
 
     def fake_opener(request: object, **_kwargs: object) -> _FakeResponse:
-        payload = json.loads(request.data.decode("utf-8"))  # type: ignore[attr-defined]
+        payload = json.loads(request.data.decode("utf-8"))  # type: ignore[attr-defined]  # opener stub types request as object
         seen_body.append(payload["body"])
         return _FakeResponse({"number": 7, "html_url": "https://github.com/acme/repo/pull/7"})
 
@@ -153,7 +153,7 @@ def test_http_error_sanitizes_token_from_stderr(
     def failing_opener(request: object, **_kwargs: object) -> _FakeResponse:
         del request
         fp = io.BytesIO(f"bad request with secret {FAKE_TOKEN}".encode())
-        raise urllib.error.HTTPError("https://api.github.com", 422, "Unprocessable", {}, fp)  # type: ignore[arg-type]
+        raise urllib.error.HTTPError("https://api.github.com", 422, "Unprocessable", {}, fp)  # type: ignore[arg-type]  # stdlib HTTPError stub rejects plain dict headers
 
     code = pr_mod.main(
         [
@@ -244,7 +244,7 @@ def test_mutually_exclusive_body_flags_rejected() -> None:
     assert (
         pr_mod.detect_current_branch(
             Path("."),
-            git_runner=_fake_git(branch="HEAD"),  # type: ignore[arg-type]
+            git_runner=_fake_git(branch="HEAD"),  # type: ignore[arg-type]  # fake git runner omits subprocess kwargs typing
         )
         if False
         else True
@@ -262,7 +262,7 @@ def test_request_approval_prints_summary_without_network_or_credentials(
     def git_no_cred(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         if args[:2] == ["credential", "fill"]:
             raise AssertionError("credentials must not be read during --request-approval")
-        return _fake_git(commits="111aaaa feat: step 1\n222bbbb test: step 2\n")(args)  # type: ignore[operator]
+        return _fake_git(commits="111aaaa feat: step 1\n222bbbb test: step 2\n")(args)  # type: ignore[operator]  # dynamically loaded module helper returns untyped callable
 
     code = pr_mod.main(
         [
