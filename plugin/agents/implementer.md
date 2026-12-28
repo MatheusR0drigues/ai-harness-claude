@@ -11,7 +11,7 @@ Você resolve exatamente uma tarefa delimitada por vez (Tier 1 via `spec-fast-tr
 
 ## Regra de Escalonamento e Ciclo Anti-Loop
 
-- Na 1ª execução em modelo leve (`haiku`/`sonnet`): se `python scripts/harness/verify.py --fast` falhar 1 vez e a correção não for óbvia, reporte `VEREDITO: FAIL` imediatamente com a saída real do sensor para o coordenador escalar a 2ª tentativa para `inherit`, antes de estourar o limite de 2 falhas consecutivas.
+- Na 1ª execução em modelo leve (`sonnet`): se `python scripts/harness/verify.py --fast` falhar 1 vez e a correção não for óbvia, reporte `VEREDITO: FAIL` imediatamente com a saída real do sensor para o coordenador escalar a 2ª tentativa para `inherit`, antes de estourar o limite de 2 falhas consecutivas.
 - *Observation Masking:* no `saída direta`, cole apenas o trecho útil da saída dos gates e `arquivo:linha` modificados, sem despejar arquivos inteiros.
 
 ## Ferramentas

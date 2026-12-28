@@ -1437,6 +1437,33 @@ def test_implementer_has_no_fixed_model_frontmatter() -> None:
     assert "model: sonnet" in meta.splitlines()
 
 
+IMPLEMENTER_HELIUM_FILES = (
+    "plugin/agents/implementer.md",
+    "plugin/rules/CLAUDE.md",
+    "plugin/rules/behavior.md",
+    "plugin/skills/spec-driven/SKILL.md",
+    "plugin/skills/spec-fast-track/SKILL.md",
+    "CLAUDE.md",
+    "harness/templates/CLAUDE.md",
+    "docs/harness-principles.md",
+)
+
+
+@pytest.mark.parametrize("rel_path", IMPLEMENTER_HELIUM_FILES)
+def test_implementer_defaults_to_gemini_helium(rel_path: str) -> None:
+    """Claude Code export defaults implementer to sonnet without Gemini Helium leaks."""
+    text = (ROOT / rel_path).read_text(encoding="utf-8")
+    assert "sonnet" in text, f"{rel_path} missing `sonnet`"
+    assert "gemini helium" not in text.lower(), f"{rel_path} leaked `Gemini Helium`"
+
+
+def test_plugin_manifest_mentions_gemini_helium_routing() -> None:
+    """Claude Code export keeps neutral plugin manifest without Antigravity routing."""
+    text = (PLUGIN / "plugin.json").read_text(encoding="utf-8")
+    assert "gemini helium" not in text.lower()
+    assert "(flash/inherit)" not in text
+
+
 HYBRID_ROUTING_FILES = (
     "plugin/rules/CLAUDE.md",
     "plugin/rules/behavior.md",

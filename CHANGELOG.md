@@ -4,6 +4,14 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.24.1] - 2026-12-28
+
+### Alterado
+
+- **Padrão do subagente `implementer` em `sonnet`:** atualiza `plugin/agents/implementer.md` (mantendo o frontmatter YAML sem `model:` fixo para escalada dinâmica até `model: inherit` após a 1ª falha de `verify --fast`), `plugin/rules/CLAUDE.md`, `plugin/rules/behavior.md`, `plugin/skills/spec-driven/SKILL.md`, `plugin/skills/spec-fast-track/SKILL.md`, `CLAUDE.md`, `harness/templates/CLAUDE.md`, `docs/harness-principles.md` e a descrição em `plugin/plugin.json` para delegar tarefas fechadas ao `implementer` em `"sonnet"`, preservando `researcher` em `haiku`/`haiku` e mantendo intacta a guarda `subagent_routing` em `scripts/harness/guards.py` ([ADR-0053](docs/adr/0053-gemini-helium-in-invoke-subagent.md)).
+- **Exportador Claude Code (`tools/export_claude.py`):** adiciona traduções compostas para `modelo leve (High/Medium/Low)` -> `sonnet`/`model: sonnet` antes do fallback `modelo leve -> modelo leve`, adapta os patches `_must_replace` de `tests/harness/test_rule_content.py` e estende a cobertura anti-vazamento em `tests/harness/test_export_claude.py` (`0` vazamentos de roteamento Claude Code e preservação de `Neon` em `postgres-ci-integration` e `gemini-3.8-flash-tts` em `product-video-tutorial`).
+- **Bump sincronizado para `0.24.1`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py` (`ROOT_PLUGIN_JSON` e `PLUGIN_MANIFEST_JSON`), `tests/harness/test_version_sync.py`, `tests/harness/test_doctor.py`, `tests/harness/test_export_claude.py` e `CHANGELOG.md`, com refresh sancionado pelo proprietário de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.24.0] - 2026-12-27
 
 ### Adicionado

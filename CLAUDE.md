@@ -74,7 +74,7 @@ Este arquivo é um mapa enxuto (alvo de 150 linhas; `scripts/harness/check_struc
 ## Fluxo de Trabalho
 
 1. **Tier 0 (Micro — 1–2 arquivos triviais):** edição direta + `uv run python scripts/harness/verify.py --fast` + inspeção do diff.
-2. **Tier 1 (Fast-Track — ~80% do dia a dia, até 3–5 arquivos sem contrato/segurança):** plano curto inline no chat (skill `spec-fast-track`, zero arquivos em `specs/`), delegação ao `researcher`/`implementer` em `haiku`/`sonnet` (escala para `inherit` se falhar 1 vez no gate), `verify.py --fast` e `git diff --stat`.
+2. **Tier 1 (Fast-Track — ~80% do dia a dia, até 3–5 arquivos sem contrato/segurança):** plano curto inline no chat (skill `spec-fast-track`, zero arquivos em `specs/`), delegação ao `researcher` em `haiku` e ao `implementer` em `sonnet` (escala para `inherit` se falhar 1 vez no gate), `verify.py --fast` e `git diff --stat`.
 3. **Tier 2 (`spec-driven` completo):** feature, contrato, arquitetura, segurança ou `>5` arquivos seguem `specs/<feature>/` (`Specify -> Design -> Tasks -> Implement`), `uv run python scripts/harness/verify.py`, `git diff --stat` e `code-reviewer` (+ `security-auditor` em superfície sensível).
 4. **Bug e tarefa longa:** bug começa por teste de regressão que falha primeiro (`fix-bug`); em `spec-driven`, mantenha `progress.md` paginado e leia-o primeiro ao retomar.
 
