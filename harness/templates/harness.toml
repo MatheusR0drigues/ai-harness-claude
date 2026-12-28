@@ -51,3 +51,19 @@ exempt_paths = []
 # package = "pillow"               # opcional (normalizado PEP 503)
 # only_when_unfixed = true         # opcional (padrao true; bloqueia ao surgir fix_versions)
 # adr = "docs/adr/0001-waiver.md"  # opcional (caminho relativo sob docs/adr/)
+
+# Metricas de saude e Code Gardening opcionais (opt-in para .harness/runtime/health_metrics.py):
+# [gardening]
+# prod_include = []                            # opcional: globs POSIX relativos (vazio = tudo exceto exclusoes)
+# prod_exclude = []                            # opcional: globs POSIX relativos somados as exclusoes padrao
+# window_days = 30                             # int 7..90 (padrao 30)
+# zero_audit_days = 7                          # int 1..30 (padrao 7)
+# top_hotspots = 15                            # int 1..50 (padrao 15)
+# gardening_branch_prefixes = ["gardening/"]   # lista nao vazia de prefixos seguros
+# max_files_per_commit = 4                     # int >= 1 (padrao 4, Zona 2)
+# max_lines_per_commit = 100                   # int >= 1 (padrao 100, Zona 2)
+#
+# [gardening.baseline]
+# max_waivers = 0                              # opcional: int >= 0 (shrink-only)
+# max_suppressions = 0                         # opcional: int >= 0 (shrink-only)
+# max_boundary_exceptions = 0                  # opcional: int >= 0 (shrink-only)

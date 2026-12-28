@@ -1909,3 +1909,272 @@ def test_audit_utf8_bom_parity_between_config_load_and_audit_deps(tmp_path: Path
     )
     assert len(loaded_tuples) == 1
     assert cfg_tuples == loaded_tuples
+
+
+# [gardening] and [gardening.baseline] (Requisito 1, specs/health-metrics).
+
+
+def test_gardening_defaults_when_omitted() -> None:
+    cfg = config.parse({})
+
+    assert "gardening" in config.TOP_LEVEL_KEYS
+    assert cfg.gardening == config.GardeningSettings()
+    assert cfg.gardening.prod_include == ()
+    assert cfg.gardening.prod_exclude == ()
+    assert cfg.gardening.window_days == 30
+    assert cfg.gardening.zero_audit_days == 7
+    assert cfg.gardening.top_hotspots == 15
+    assert cfg.gardening.gardening_branch_prefixes == ("gardening/",)
+    assert cfg.gardening.max_files_per_commit == 4
+    assert cfg.gardening.max_lines_per_commit == 100
+    assert cfg.gardening.baseline == config.GardeningBaseline(
+        max_waivers=None,
+        max_suppressions=None,
+        max_boundary_exceptions=None,
+    )
+
+    assert isinstance(config.DEFAULT_PROD_EXCLUDE, tuple)
+    assert len(config.DEFAULT_PROD_EXCLUDE) > 0
+    for expected in (
+        "tests/**",
+        "test/**",
+        "docs/**",
+        "specs/**",
+        "*.lock",
+        "**/*.lock",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "dist/**",
+        "build/**",
+        ".harness/**",
+        ".claude/**",
+        ".claude/**",
+        ".git/**",
+        ".venv/**",
+        "node_modules/**",
+    ):
+        assert expected in config.DEFAULT_PROD_EXCLUDE
+
+
+def test_gardening_valid_full_section_and_baseline(tmp_path: Path) -> None:
+    text = """
+[project]
+name = "demo"
+
+[gardening]
+prod_include = ["src/**", "lib/**/*.py", "src/**"]
+prod_exclude = ["src/generated/**", "src/vendor/**", "src/generated/**"]
+window_days = 45
+zero_audit_days = 14
+top_hotspots = 25
+gardening_branch_prefixes = ["gardening/", "chore/garden-", "gardening/", "debt_cleanup/"]
+max_files_per_commit = 3
+max_lines_per_commit = 80
+
+[gardening.baseline]
+max_waivers = 0
+max_suppressions = 12
+max_boundary_exceptions = 2
+"""
+    cfg = config.load(write(tmp_path, text))
+
+    assert cfg.gardening == config.GardeningSettings(
+        prod_include=("src/**", "lib/**/*.py"),
+        prod_exclude=("src/generated/**", "src/vendor/**"),
+        window_days=45,
+        zero_audit_days=14,
+        top_hotspots=25,
+        gardening_branch_prefixes=("gardening/", "chore/garden-", "debt_cleanup/"),
+        max_files_per_commit=3,
+        max_lines_per_commit=80,
+        baseline=config.GardeningBaseline(
+            max_waivers=0,
+            max_suppressions=12,
+            max_boundary_exceptions=2,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("window_days", "zero_audit_days", "top_hotspots", "max_files", "max_lines", "baseline_val"),
+    [
+        (7, 1, 1, 1, 1, 0),
+        (90, 30, 50, 100, 10000, 5),
+    ],
+    ids=["lower-bounds", "upper-bounds"],
+)
+def test_gardening_accepts_exact_boundaries(
+    window_days: int,
+    zero_audit_days: int,
+    top_hotspots: int,
+    max_files: int,
+    max_lines: int,
+    baseline_val: int,
+) -> None:
+    payload: dict[str, object] = {
+        "gardening": {
+            "window_days": window_days,
+            "zero_audit_days": zero_audit_days,
+            "top_hotspots": top_hotspots,
+            "max_files_per_commit": max_files,
+            "max_lines_per_commit": max_lines,
+            "baseline": {
+                "max_waivers": baseline_val,
+                "max_suppressions": baseline_val,
+                "max_boundary_exceptions": baseline_val,
+            },
+        }
+    }
+
+    cfg = config.parse(payload)
+
+    assert cfg.gardening.window_days == window_days
+    assert cfg.gardening.zero_audit_days == zero_audit_days
+    assert cfg.gardening.top_hotspots == top_hotspots
+    assert cfg.gardening.max_files_per_commit == max_files
+    assert cfg.gardening.max_lines_per_commit == max_lines
+    assert cfg.gardening.baseline == config.GardeningBaseline(
+        max_waivers=baseline_val,
+        max_suppressions=baseline_val,
+        max_boundary_exceptions=baseline_val,
+    )
+
+
+def test_gardening_empty_table_and_empty_baseline_use_defaults() -> None:
+    cfg = config.parse({"gardening": {"baseline": {}}})
+
+    assert cfg.gardening == config.GardeningSettings()
+
+
+@pytest.mark.parametrize(
+    ("payload", "field_hint"),
+    [
+        # Unknown keys in [gardening] and [gardening.baseline]
+        ({"gardening": {"command": "ruff"}}, "command"),
+        ({"gardening": {"commands": ["ruff", "eslint"]}}, "commands"),
+        ({"gardening": {"extra_flag": True}}, "extra_flag"),
+        ({"gardening": {"baseline": {"max_large_files": 5}}}, "max_large_files"),
+        # Non-table sections
+        ({"gardening": "not-a-table"}, "gardening"),
+        ({"gardening": []}, "gardening"),
+        ({"gardening": {"baseline": "not-a-table"}}, "baseline"),
+        ({"gardening": {"baseline": []}}, "baseline"),
+        # Booleans rejected in every integer field
+        ({"gardening": {"window_days": True}}, "window_days"),
+        ({"gardening": {"window_days": False}}, "window_days"),
+        ({"gardening": {"zero_audit_days": True}}, "zero_audit_days"),
+        ({"gardening": {"zero_audit_days": False}}, "zero_audit_days"),
+        ({"gardening": {"top_hotspots": True}}, "top_hotspots"),
+        ({"gardening": {"top_hotspots": False}}, "top_hotspots"),
+        ({"gardening": {"max_files_per_commit": True}}, "max_files_per_commit"),
+        ({"gardening": {"max_files_per_commit": False}}, "max_files_per_commit"),
+        ({"gardening": {"max_lines_per_commit": True}}, "max_lines_per_commit"),
+        ({"gardening": {"max_lines_per_commit": False}}, "max_lines_per_commit"),
+        ({"gardening": {"baseline": {"max_waivers": True}}}, "max_waivers"),
+        ({"gardening": {"baseline": {"max_waivers": False}}}, "max_waivers"),
+        ({"gardening": {"baseline": {"max_suppressions": True}}}, "max_suppressions"),
+        ({"gardening": {"baseline": {"max_suppressions": False}}}, "max_suppressions"),
+        ({"gardening": {"baseline": {"max_boundary_exceptions": True}}}, "max_boundary_exceptions"),
+        (
+            {"gardening": {"baseline": {"max_boundary_exceptions": False}}},
+            "max_boundary_exceptions",
+        ),
+        # Non-integer types in integer fields
+        ({"gardening": {"window_days": "30"}}, "window_days"),
+        ({"gardening": {"window_days": 30.0}}, "window_days"),
+        ({"gardening": {"baseline": {"max_waivers": "0"}}}, "max_waivers"),
+        # Out-of-range integer values
+        ({"gardening": {"window_days": 6}}, "window_days"),
+        ({"gardening": {"window_days": 91}}, "window_days"),
+        ({"gardening": {"zero_audit_days": 0}}, "zero_audit_days"),
+        ({"gardening": {"zero_audit_days": 31}}, "zero_audit_days"),
+        ({"gardening": {"top_hotspots": 0}}, "top_hotspots"),
+        ({"gardening": {"top_hotspots": 51}}, "top_hotspots"),
+        ({"gardening": {"max_files_per_commit": 0}}, "max_files_per_commit"),
+        ({"gardening": {"max_files_per_commit": -1}}, "max_files_per_commit"),
+        ({"gardening": {"max_lines_per_commit": 0}}, "max_lines_per_commit"),
+        ({"gardening": {"max_lines_per_commit": -5}}, "max_lines_per_commit"),
+        ({"gardening": {"baseline": {"max_waivers": -1}}}, "max_waivers"),
+        ({"gardening": {"baseline": {"max_suppressions": -1}}}, "max_suppressions"),
+        ({"gardening": {"baseline": {"max_boundary_exceptions": -1}}}, "max_boundary_exceptions"),
+        # Invalid gardening_branch_prefixes
+        ({"gardening": {"gardening_branch_prefixes": []}}, "gardening_branch_prefixes"),
+        ({"gardening": {"gardening_branch_prefixes": "gardening/"}}, "gardening_branch_prefixes"),
+        ({"gardening": {"gardening_branch_prefixes": [123]}}, "gardening_branch_prefixes"),
+        ({"gardening": {"gardening_branch_prefixes": [""]}}, "gardening_branch_prefixes"),
+        (
+            {"gardening": {"gardening_branch_prefixes": ["bad..prefix/"]}},
+            "gardening_branch_prefixes",
+        ),
+        (
+            {"gardening": {"gardening_branch_prefixes": ["bad//prefix/"]}},
+            "gardening_branch_prefixes",
+        ),
+        (
+            {"gardening": {"gardening_branch_prefixes": ["bad\\prefix/"]}},
+            "gardening_branch_prefixes",
+        ),
+        (
+            {"gardening": {"gardening_branch_prefixes": ["bad prefix/"]}},
+            "gardening_branch_prefixes",
+        ),
+        ({"gardening": {"gardening_branch_prefixes": ["-bad/"]}}, "gardening_branch_prefixes"),
+        (
+            {"gardening": {"gardening_branch_prefixes": ["bad\nprefix/"]}},
+            "gardening_branch_prefixes",
+        ),
+        (
+            {"gardening": {"gardening_branch_prefixes": ["bad\x00prefix"]}},
+            "gardening_branch_prefixes",
+        ),
+        (
+            {"gardening": {"gardening_branch_prefixes": ["bad\x7fprefix"]}},
+            "gardening_branch_prefixes",
+        ),
+        ({"gardening": {"gardening_branch_prefixes": ["a" * 65]}}, "gardening_branch_prefixes"),
+        # Invalid prod_include / prod_exclude globs
+        ({"gardening": {"prod_include": "src/**"}}, "prod_include"),
+        ({"gardening": {"prod_include": [""]}}, "prod_include"),
+        ({"gardening": {"prod_include": ["src\\app.py"]}}, "prod_include"),
+        ({"gardening": {"prod_include": ["/src/**"]}}, "prod_include"),
+        ({"gardening": {"prod_include": ["C:/src/**"]}}, "prod_include"),
+        ({"gardening": {"prod_include": ["../src/**"]}}, "prod_include"),
+        ({"gardening": {"prod_include": ["src/../other/**"]}}, "prod_include"),
+        ({"gardening": {"prod_include": ["src/\x00foo.py"]}}, "prod_include"),
+        ({"gardening": {"prod_include": ["src/\nfoo.py"]}}, "prod_include"),
+        ({"gardening": {"prod_include": ["src/\x7ffoo.py"]}}, "prod_include"),
+        ({"gardening": {"prod_exclude": "dist/**"}}, "prod_exclude"),
+        ({"gardening": {"prod_exclude": [""]}}, "prod_exclude"),
+        ({"gardening": {"prod_exclude": ["src\\gen/**"]}}, "prod_exclude"),
+        ({"gardening": {"prod_exclude": ["/abs/**"]}}, "prod_exclude"),
+        ({"gardening": {"prod_exclude": ["C:/src"]}}, "prod_exclude"),
+        ({"gardening": {"prod_exclude": ["a/../b"]}}, "prod_exclude"),
+        ({"gardening": {"prod_exclude": ["a\x00b"]}}, "prod_exclude"),
+        ({"gardening": {"prod_exclude": ["a\nb"]}}, "prod_exclude"),
+        ({"gardening": {"prod_exclude": ["a\x7fb"]}}, "prod_exclude"),
+    ],
+)
+def test_gardening_rejects_invalid_keys_types_ranges_and_paths(
+    payload: dict[str, object],
+    field_hint: str,
+) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(payload)
+
+    message = str(excinfo.value)
+    assert "unknown key `gardening`" not in message
+    assert field_hint in message
+
+
+def test_gardening_branch_prefix_length_64_is_accepted() -> None:
+    prefix = "a" * 64
+    cfg = config.parse({"gardening": {"gardening_branch_prefixes": [prefix]}})
+
+    assert cfg.gardening.gardening_branch_prefixes == (prefix,)
+
+
+def test_default_prod_exclude_includes_monorepo_test_dirs() -> None:
+    """Monorepo subpackage test directories must be excluded from production code."""
+    assert "**/tests/**" in config.DEFAULT_PROD_EXCLUDE
+    assert "**/test/**" in config.DEFAULT_PROD_EXCLUDE

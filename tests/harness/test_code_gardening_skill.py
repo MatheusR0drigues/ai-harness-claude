@@ -107,3 +107,35 @@ def test_catalog_entry_and_check_structure_clean() -> None:
 
     assert check_structure.check_catalog(REPO_ROOT) == []
     assert check_structure.check_plugin(REPO_ROOT) == []
+
+
+def test_skill_documents_health_metrics_contract_and_orchestrator_neutrality() -> None:
+    skill_text = SKILL_MD.read_text(encoding="utf-8")
+    combined = _combined_docs()
+    lowered = combined.lower()
+
+    assert len(skill_text.splitlines()) <= 200
+    assert list(SKILL_DIR.rglob("*.py")) == []
+
+    assert ".harness/runtime/health_metrics.py" in combined
+    for flag in (
+        "--format json",
+        "--zero-audit-skip",
+        "--check-baseline",
+        "--fail-on-expired-waiver",
+        "--sensor-report",
+    ):
+        assert flag in combined, f"code-gardening docs missing `{flag}`"
+
+    assert "v1.0" in combined
+    assert "llm01" in lowered
+    assert "texto livre" in lowered
+    assert "[gardening]" in combined
+    assert "[gardening.baseline]" in combined
+    for key in ("max_waivers", "max_suppressions", "max_boundary_exceptions"):
+        assert key in combined, f"code-gardening docs missing `{key}`"
+
+    for path in sorted(p for p in SKILL_DIR.rglob("*") if p.is_file()):
+        content = path.read_text(encoding="utf-8")
+        assert check_structure.LEAK_TERMS.findall(content) == [], f"{path.name} contains LEAK_TERMS"
+        assert "openbot" not in content.lower(), f"{path.name} must remain orchestrator-neutral"

@@ -4,6 +4,18 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.25.0] - 2026-12-28
+
+### Adicionado
+
+- **Coletor determinístico `health_metrics.py` (`stdlib-only`, [ADR-0074](docs/adr/0074-health-metrics-code-gardening.md)):** adiciona `scripts/harness/health_metrics.py` (projetado automaticamente como `.harness/runtime/health_metrics.py` em repositórios consumidores), `100%` offline (`US$ 0,00`), somente leitura e com contrato JSON `v1.0` estritamente `LLM01`-safe (`0` texto livre em `stdout`, sem `reason`/`adr`, sem mensagens de commit, sem trechos de código-fonte e sem `stderr` bruto do `git`). Suporta `--zero-audit-skip`, `--check-baseline`, `--fail-on-expired-waiver` e `--sensor-report` com schema fechado.
+- **Seção opt-in `[gardening]` e `[gardening.baseline]` em `scripts/harness/config.py`:** adiciona validação estrita e retrocompatível (`GardeningBaseline`, `GardeningSettings` e `_parse_gardening`) para `prod_include`/`prod_exclude`, janelas de análise, limites de orçamento da Zona 2 (`max_files_per_commit`, `max_lines_per_commit`) e linha de base `shrink-only` (`max_waivers`, `max_suppressions`, `max_boundary_exceptions`), sem permitir comandos executáveis em TOML e reaproveitando `[[audit.exceptions]]` da [ADR-0072](docs/adr/0072-audit-deps-waivers.md).
+
+### Alterado
+
+- **Skill `code-gardening` e template de configuração:** atualiza `plugin/skills/code-gardening/SKILL.md` e `plugin/skills/code-gardening/references/ci-finops-and-ratchet.md` com o uso do coletor `health_metrics.py` e adiciona o bloco comentado `[gardening]` em `harness/templates/harness.toml`.
+- **Bump sincronizado para `0.25.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py` (`ROOT_PLUGIN_JSON` e `PLUGIN_MANIFEST_JSON`), `tests/harness/test_version_sync.py`, `tests/harness/test_doctor.py`, `tests/harness/test_export_claude.py` e `CHANGELOG.md`, com refresh sancionado pelo proprietário de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.24.1] - 2026-12-28
 
 ### Alterado

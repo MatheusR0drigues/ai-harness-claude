@@ -1691,3 +1691,40 @@ def test_init_all_packs_and_skills_no_legacy_refs_and_idempotent(
         "0 remove",
     ):
         assert zero_bucket in summary, second_out
+
+
+def test_template_includes_gardening_comment_block() -> None:
+    import tomllib
+
+    template_path = SOURCE / "harness" / "templates" / "harness.toml"
+    text = template_path.read_text(encoding="utf-8")
+
+    commented_lines = [line for line in text.splitlines() if line.lstrip().startswith("#")]
+    commented = "\n".join(commented_lines)
+
+    assert "# [gardening]" in commented
+    assert "# [gardening.baseline]" in commented
+    for expected in (
+        "window_days = 30",
+        "zero_audit_days = 7",
+        "top_hotspots = 15",
+        'gardening_branch_prefixes = ["gardening/"]',
+        "max_files_per_commit = 4",
+        "max_lines_per_commit = 100",
+        "max_waivers = 0",
+        "max_suppressions = 0",
+        "max_boundary_exceptions = 0",
+    ):
+        assert expected in commented, f"template missing commented gardening entry `{expected}`"
+
+    rendered = init.render_harness_toml(SOURCE, "meu-servico", ("python",))
+    decoded = rendered.decode("utf-8")
+    assert 'name = "meu-servico"\n' in decoded
+    assert 'enabled = ["python"]\n' in decoded
+    assert "# [gardening]" in decoded
+    assert "# [gardening.baseline]" in decoded
+
+    parsed = tomllib.loads(decoded)
+    assert "gardening" not in parsed
+    assert parsed["project"]["name"] == "meu-servico"
+    assert parsed["packs"]["enabled"] == ["python"]

@@ -67,6 +67,7 @@ TOP_LEVEL_KEYS = frozenset(
         "init",
         "ecosystem",
         "audit",
+        "gardening",
     }
 )
 PROJECT_KEYS = frozenset({"name", "profile"})
@@ -124,6 +125,67 @@ AUDIT_PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 AUDIT_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 AUDIT_MIN_REASON_LEN = 10
 AUDIT_ADR_PREFIX = "docs/adr/"
+GARDENING_KEYS = frozenset(
+    {
+        "prod_include",
+        "prod_exclude",
+        "window_days",
+        "zero_audit_days",
+        "top_hotspots",
+        "gardening_branch_prefixes",
+        "max_files_per_commit",
+        "max_lines_per_commit",
+        "baseline",
+    }
+)
+GARDENING_BASELINE_KEYS = frozenset({"max_waivers", "max_suppressions", "max_boundary_exceptions"})
+GARDENING_BRANCH_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$")
+DEFAULT_GARDENING_BRANCH_PREFIXES = ("gardening/",)
+DEFAULT_PROD_EXCLUDE: tuple[str, ...] = (
+    # Infra, build, vendor, cache, and harness directories
+    ".git/**",
+    ".venv/**",
+    "venv/**",
+    "node_modules/**",
+    "dist/**",
+    "build/**",
+    "__pycache__/**",
+    ".pytest_cache/**",
+    ".ruff_cache/**",
+    ".mypy_cache/**",
+    ".harness/**",
+    "harness.toml",
+    ".agents/**",
+    ".claude/**",
+    # Tests
+    "tests/**",
+    "test/**",
+    "**/tests/**",
+    "**/test/**",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/test_*.py",
+    "**/*_test.py",
+    # Documentation, specs, lockfiles, and generated artifacts
+    "docs/**",
+    "specs/**",
+    "*.lock",
+    "**/*.lock",
+    "package-lock.json",
+    "**/package-lock.json",
+    "pnpm-lock.yaml",
+    "**/pnpm-lock.yaml",
+    "yarn.lock",
+    "**/yarn.lock",
+    "*.min.js",
+    "**/*.min.js",
+    "*.min.css",
+    "**/*.min.css",
+    "**/*.generated.*",
+    "**/*.pb.py",
+    "**/*.pb.ts",
+)
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 CATALOG_RELATIVE = Path("harness") / "catalog.toml"
 SKILL_REGIMES = ("core", "profile", "constellation", "standalone", "meta")
@@ -314,6 +376,30 @@ class AuditSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class GardeningBaseline:
+    """Optional shrink-only ceilings declared in [gardening.baseline]."""
+
+    max_waivers: int | None = None
+    max_suppressions: int | None = None
+    max_boundary_exceptions: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GardeningSettings:
+    """Opt-in Code Gardening settings read from [gardening]."""
+
+    prod_include: tuple[str, ...] = ()
+    prod_exclude: tuple[str, ...] = ()
+    window_days: int = 30
+    zero_audit_days: int = 7
+    top_hotspots: int = 15
+    gardening_branch_prefixes: tuple[str, ...] = DEFAULT_GARDENING_BRANCH_PREFIXES
+    max_files_per_commit: int = 4
+    max_lines_per_commit: int = 100
+    baseline: GardeningBaseline = GardeningBaseline()
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessConfig:
     project_name: str
     exempt_paths: tuple[str, ...]
@@ -335,6 +421,7 @@ class HarnessConfig:
     init_skip_templates: tuple[str, ...] = ()
     ecosystem: EcosystemSettings = EcosystemSettings()
     audit: AuditSettings = AuditSettings()
+    gardening: GardeningSettings = GardeningSettings()
 
 
 @dataclass(frozen=True, slots=True)
@@ -883,6 +970,153 @@ def _parse_audit(value: object) -> AuditSettings:
     return AuditSettings(exceptions=exceptions)
 
 
+def _strict_int(
+    value: object,
+    where: str,
+    *,
+    min_value: int,
+    max_value: int | None = None,
+) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"{where} must be an integer")
+    if value < min_value or (max_value is not None and value > max_value):
+        if max_value is None:
+            raise ConfigError(f"{where} must be >= {min_value}; got {value}")
+        raise ConfigError(f"{where} must be between {min_value} and {max_value}; got {value}")
+    return value
+
+
+def _parse_gardening_globs(value: object, where: str) -> tuple[str, ...]:
+    items = _str_list(value, where, allow_empty=True)
+    cleaned: list[str] = []
+    for index, raw in enumerate(items):
+        item_where = f"{where}[{index}]"
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            raise ConfigError(f"{item_where}: glob `{raw!r}` must not contain control characters")
+        if "\\" in raw or raw.startswith("/") or _DRIVE_PREFIX_RE.match(raw) is not None:
+            raise ConfigError(f"{item_where}: glob `{raw}` must be a relative POSIX glob")
+        if ".." in raw.split("/"):
+            raise ConfigError(f"{item_where}: glob `{raw}` must not contain `..` segments")
+        if raw not in cleaned:
+            cleaned.append(raw)
+    return tuple(cleaned)
+
+
+def _parse_gardening_branch_prefixes(value: object) -> tuple[str, ...]:
+    where = "gardening.gardening_branch_prefixes"
+    items = _str_list(value, where, allow_empty=False)
+    cleaned: list[str] = []
+    for index, raw in enumerate(items):
+        item_where = f"{where}[{index}]"
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            raise ConfigError(f"{item_where}: prefix `{raw!r}` must not contain control characters")
+        if ".." in raw or "//" in raw or GARDENING_BRANCH_PREFIX_RE.fullmatch(raw) is None:
+            raise ConfigError(
+                f"{item_where}: invalid branch prefix `{raw}` "
+                "(expected ^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$ without `..` or `//`)"
+            )
+        if raw not in cleaned:
+            cleaned.append(raw)
+    return tuple(cleaned)
+
+
+def _parse_gardening_baseline(value: object) -> GardeningBaseline:
+    table = _table(value, "gardening.baseline")
+    _check_keys(table, GARDENING_BASELINE_KEYS, "gardening.baseline")
+    return GardeningBaseline(
+        max_waivers=(
+            _strict_int(table["max_waivers"], "gardening.baseline.max_waivers", min_value=0)
+            if "max_waivers" in table
+            else None
+        ),
+        max_suppressions=(
+            _strict_int(
+                table["max_suppressions"],
+                "gardening.baseline.max_suppressions",
+                min_value=0,
+            )
+            if "max_suppressions" in table
+            else None
+        ),
+        max_boundary_exceptions=(
+            _strict_int(
+                table["max_boundary_exceptions"],
+                "gardening.baseline.max_boundary_exceptions",
+                min_value=0,
+            )
+            if "max_boundary_exceptions" in table
+            else None
+        ),
+    )
+
+
+def _parse_gardening(value: object) -> GardeningSettings:
+    """Validate the optional [gardening] and [gardening.baseline] tables."""
+    if value is None:
+        return GardeningSettings()
+    table = _table(value, "gardening")
+    _check_keys(table, GARDENING_KEYS, "gardening")
+    if not table:
+        return GardeningSettings()
+
+    prod_include = (
+        _parse_gardening_globs(table["prod_include"], "gardening.prod_include")
+        if "prod_include" in table
+        else ()
+    )
+    prod_exclude = (
+        _parse_gardening_globs(table["prod_exclude"], "gardening.prod_exclude")
+        if "prod_exclude" in table
+        else ()
+    )
+    window_days = (
+        _strict_int(table["window_days"], "gardening.window_days", min_value=7, max_value=90)
+        if "window_days" in table
+        else 30
+    )
+    zero_audit_days = (
+        _strict_int(
+            table["zero_audit_days"], "gardening.zero_audit_days", min_value=1, max_value=30
+        )
+        if "zero_audit_days" in table
+        else 7
+    )
+    top_hotspots = (
+        _strict_int(table["top_hotspots"], "gardening.top_hotspots", min_value=1, max_value=50)
+        if "top_hotspots" in table
+        else 15
+    )
+    branch_prefixes = (
+        _parse_gardening_branch_prefixes(table["gardening_branch_prefixes"])
+        if "gardening_branch_prefixes" in table
+        else DEFAULT_GARDENING_BRANCH_PREFIXES
+    )
+    max_files_per_commit = (
+        _strict_int(table["max_files_per_commit"], "gardening.max_files_per_commit", min_value=1)
+        if "max_files_per_commit" in table
+        else 4
+    )
+    max_lines_per_commit = (
+        _strict_int(table["max_lines_per_commit"], "gardening.max_lines_per_commit", min_value=1)
+        if "max_lines_per_commit" in table
+        else 100
+    )
+    baseline = (
+        _parse_gardening_baseline(table["baseline"]) if "baseline" in table else GardeningBaseline()
+    )
+    return GardeningSettings(
+        prod_include=prod_include,
+        prod_exclude=prod_exclude,
+        window_days=window_days,
+        zero_audit_days=zero_audit_days,
+        top_hotspots=top_hotspots,
+        gardening_branch_prefixes=branch_prefixes,
+        max_files_per_commit=max_files_per_commit,
+        max_lines_per_commit=max_lines_per_commit,
+        baseline=baseline,
+    )
+
+
 def parse(data: dict[str, object], *, config_label: str = "harness.toml") -> HarnessConfig:
     _check_keys(data, TOP_LEVEL_KEYS, config_label)
     project = _table(data.get("project", {}), "project")
@@ -926,6 +1160,7 @@ def parse(data: dict[str, object], *, config_label: str = "harness.toml") -> Har
         init_skip_templates=init_skip_templates,
         ecosystem=_parse_ecosystem(data.get("ecosystem")),
         audit=_parse_audit(data.get("audit")),
+        gardening=_parse_gardening(data.get("gardening")),
     )
 
 
