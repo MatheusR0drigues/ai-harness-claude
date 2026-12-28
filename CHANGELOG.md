@@ -4,6 +4,16 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.24.0] - 2026-12-27
+
+### Adicionado
+
+- **Waivers temporários e *fail-closed* para o gate `py-audit` (`[[audit.exceptions]]`, [ADR-0072](docs/adr/0072-audit-deps-waivers.md)):** adiciona a seção opcional `[audit]` com tabela de arrays `[[audit.exceptions]]` em `harness/templates/harness.toml` e `scripts/harness/config.py` (`AuditException`, `AuditSettings`, `_parse_audit` e `HarnessConfig.audit` com validação estrita de `id`, `reason`, `expires_at` em formato `"YYYY-MM-DD"`, `package` PEP 503, `only_when_unfixed` e `adr` sob `docs/adr/`), evoluindo `harness/packs/python/scripts/audit_deps.py` (com isolamento `stdlib-only` e retrocompatibilidade total quando sem waivers) para avaliar JSON do `pip-audit` de modo *fail-closed*, impor teto máximo de `90` dias e expiração inclusiva antes de invocar subprocessos, emitir `AUDIT EXCEPTION` / `AUDIT EXCEPTION STALE` e bloquear automaticamente quando existir versão corrigida upstream (`only_when_unfixed = true`), além da documentação em `harness/packs/python/rules/python.md`.
+
+### Alterado
+
+- **Bump sincronizado para `0.24.0`:** atualizado em `pyproject.toml`, `uv.lock`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `README.md`, `tools/_claude_templates.py` (`ROOT_PLUGIN_JSON` e `PLUGIN_MANIFEST_JSON`), `tests/harness/test_version_sync.py`, `tests/harness/test_doctor.py`, `tests/harness/test_export_claude.py` e `CHANGELOG.md`, com refresh sancionado de `harness/baseline.json` via `check_tamper.py --update` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
 ## [0.23.0] - 2026-12-27
 
 ### Adicionado

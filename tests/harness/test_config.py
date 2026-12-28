@@ -1,8 +1,12 @@
 """Tests for the harness.toml and harness/core.toml loader (scripts/harness/config.py)."""
 
+import json
 import re
+import tomllib
+from datetime import date
 from pathlib import Path
 
+import audit_deps
 import check_structure
 import config
 import guards
@@ -1461,3 +1465,447 @@ def test_init_usage_lists_all_supported_packs() -> None:
     assert set(listed_packs) == config.SUPPORTED_PACKS
     assert "release-craft" in listed_packs
     assert "databricks" in listed_packs
+
+
+def test_parse_and_load_audit_exceptions_required_and_optional_keys(tmp_path: Path) -> None:
+    text = """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "  No upstream fix yet  "
+expires_at = "2026-06-30"
+
+[[audit.exceptions]]
+id = "GHSA-abcd-1234-ef56"
+reason = "Mitigated at gateway"
+expires_at = "2026-07-15"
+package = "Pillow"
+only_when_unfixed = false
+adr = "docs/adr/0072-audit-deps-waivers.md"
+"""
+    expected = config.AuditSettings(
+        exceptions=(
+            config.AuditException(
+                id="CVE-2026-137940",
+                reason="No upstream fix yet",
+                expires_at=date(2026, 6, 30),
+                package="",
+                only_when_unfixed=True,
+                adr="",
+            ),
+            config.AuditException(
+                id="GHSA-abcd-1234-ef56",
+                reason="Mitigated at gateway",
+                expires_at=date(2026, 7, 15),
+                package="Pillow",
+                only_when_unfixed=False,
+                adr="docs/adr/0072-audit-deps-waivers.md",
+            ),
+        )
+    )
+
+    parsed = config.parse(tomllib.loads(text))
+    assert parsed.audit == expected
+    assert isinstance(parsed.audit.exceptions[0].expires_at, date)
+
+    loaded_legacy = config.load(write(tmp_path, text))
+    assert loaded_legacy.audit == expected
+
+    dotdir_root = tmp_path / "dotdir-repo"
+    dotdir = dotdir_root / ".harness"
+    dotdir.mkdir(parents=True)
+    (dotdir / "core.toml").write_text(CORE, encoding="utf-8")
+    dotdir_cfg = dotdir / "config.toml"
+    dotdir_cfg.write_text(text, encoding="utf-8")
+    loaded_dotdir = config.load(dotdir_cfg)
+    assert loaded_dotdir.audit == expected
+
+
+def test_audit_defaults_empty_when_section_or_exceptions_missing(tmp_path: Path) -> None:
+    empty_settings = config.AuditSettings(exceptions=())
+
+    assert config.parse({}).audit == empty_settings
+    assert config.parse({"audit": {}}).audit == empty_settings
+    assert config.parse({"audit": {"exceptions": []}}).audit == empty_settings
+    assert config.load(write(tmp_path, VALID)).audit == empty_settings
+
+
+@pytest.mark.parametrize(
+    "raw_toml",
+    [
+        "[audit]\nunknown = true\n",
+        'audit = "not-a-table"\n',
+        '[audit]\nexceptions = "not-a-list"\n',
+        '[audit]\nexceptions = ["not-a-table"]\n',
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\nextra = "x"\n'
+        ),
+        '[[audit.exceptions]]\nreason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n',
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\nexpires_at = "2026-06-30"\n',
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\nreason = "No upstream fix yet"\n',
+        (
+            '[[audit.exceptions]]\nid = 123\nreason = "No upstream fix yet"\n'
+            'expires_at = "2026-06-30"\n'
+        ),
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\nreason = 123\nexpires_at = "2026-06-30"\n',
+    ],
+)
+def test_parse_audit_rejects_unknown_keys_missing_fields_and_bad_types(raw_toml: str) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(tomllib.loads(raw_toml))
+
+    assert "unknown key `audit`" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "vuln_id",
+    [
+        "CVE-2026-137940",
+        "CVE-2024-1234",
+        "GHSA-abcd-1234-ef56",
+        "PYSEC-2025-42",
+    ],
+)
+def test_parse_audit_exception_id_accepts_allowlist(vuln_id: str) -> None:
+    raw_toml = (
+        f"[[audit.exceptions]]\nid = {json.dumps(vuln_id)}\n"
+        'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n'
+    )
+
+    cfg = config.parse(tomllib.loads(raw_toml))
+
+    assert len(cfg.audit.exceptions) == 1
+    assert cfg.audit.exceptions[0].id == vuln_id
+
+
+@pytest.mark.parametrize(
+    "vuln_id",
+    [
+        "--ignore-vuln",
+        "-CVE-2026-1234",
+        "CVE-2026-1234 extra",
+        " CVE-2026-1234",
+        "cve-2026-1234",
+        "GHSA-ABCD-1234-EF56",
+        "pysec-2025-42",
+        "CVE-2026-1234\n",
+        "CVE-2026-1234\x00",
+        "CVE-2026-123",
+        "OSV-2026-1",
+        "",
+    ],
+)
+def test_parse_audit_exception_id_rejects_invalid_and_injection(vuln_id: str) -> None:
+    raw_toml = (
+        f"[[audit.exceptions]]\nid = {json.dumps(vuln_id)}\n"
+        'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n'
+    )
+
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(tomllib.loads(raw_toml))
+
+    assert "unknown key `audit`" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("reason", ["1234567890", "  1234567890  "])
+def test_parse_audit_exception_reason_accepts_min_length(reason: str) -> None:
+    raw_toml = (
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+        f"reason = {json.dumps(reason)}\n"
+        'expires_at = "2026-06-30"\n'
+    )
+
+    cfg = config.parse(tomllib.loads(raw_toml))
+
+    assert cfg.audit.exceptions[0].reason == "1234567890"
+
+
+@pytest.mark.parametrize("reason", ["", "          ", "too short", "  123456789  "])
+def test_parse_audit_exception_reason_rejects_short_or_blank(reason: str) -> None:
+    raw_toml = (
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+        f"reason = {json.dumps(reason)}\n"
+        'expires_at = "2026-06-30"\n'
+    )
+
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(tomllib.loads(raw_toml))
+
+    assert "unknown key `audit`" not in str(excinfo.value)
+
+
+def test_parse_audit_exception_expires_at_accepts_iso_date_string() -> None:
+    raw_toml = (
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+        'reason = "No upstream fix yet"\n'
+        'expires_at = "2026-06-30"\n'
+    )
+
+    cfg = config.parse(tomllib.loads(raw_toml))
+
+    assert cfg.audit.exceptions[0].expires_at == date(2026, 6, 30)
+
+
+@pytest.mark.parametrize(
+    "raw_expires_at",
+    [
+        '"2026-02-30"',
+        '"2026-06-30T00:00:00Z"',
+        "2026-06-30",
+        "2026-06-30T00:00:00Z",
+        "20260630",
+        "true",
+    ],
+)
+def test_parse_audit_exception_expires_at_rejects_invalid_or_non_string(
+    raw_expires_at: str,
+) -> None:
+    raw_toml = (
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+        'reason = "No upstream fix yet"\n'
+        f"expires_at = {raw_expires_at}\n"
+    )
+
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(tomllib.loads(raw_toml))
+
+    assert "unknown key `audit`" not in str(excinfo.value)
+
+
+def test_parse_audit_exception_expires_at_rejects_python_date_object() -> None:
+    payload: dict[str, object] = {
+        "audit": {
+            "exceptions": [
+                {
+                    "id": "CVE-2026-137940",
+                    "reason": "No upstream fix yet",
+                    "expires_at": date(2026, 6, 30),
+                }
+            ]
+        }
+    }
+
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(payload)
+
+    assert "unknown key `audit`" not in str(excinfo.value)
+
+
+def test_parse_audit_exception_duplicate_id_rejected() -> None:
+    raw_toml = """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "First waiver entry"
+expires_at = "2026-06-30"
+
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Duplicate waiver entry"
+expires_at = "2026-07-15"
+"""
+
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(tomllib.loads(raw_toml))
+
+    assert "unknown key `audit`" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("extra_toml", "field", "expected"),
+    [
+        ('package = "pillow"', "package", "pillow"),
+        ('package = "Pillow"', "package", "Pillow"),
+        ('package = "foo_bar.baz-1"', "package", "foo_bar.baz-1"),
+        ("only_when_unfixed = true", "only_when_unfixed", True),
+        ("only_when_unfixed = false", "only_when_unfixed", False),
+        (
+            'adr = "docs/adr/0072-audit-deps-waivers.md"',
+            "adr",
+            "docs/adr/0072-audit-deps-waivers.md",
+        ),
+    ],
+)
+def test_parse_audit_exception_optional_fields_accept_valid(
+    extra_toml: str,
+    field: str,
+    expected: object,
+) -> None:
+    raw_toml = (
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+        'reason = "No upstream fix yet"\n'
+        'expires_at = "2026-06-30"\n'
+        f"{extra_toml}\n"
+    )
+
+    cfg = config.parse(tomllib.loads(raw_toml))
+
+    assert getattr(cfg.audit.exceptions[0], field) == expected
+
+
+@pytest.mark.parametrize(
+    "extra_toml",
+    [
+        'package = ""',
+        'package = "-pkg"',
+        'package = "pillow extra"',
+        'only_when_unfixed = "true"',
+        "only_when_unfixed = 1",
+        'adr = "../etc/passwd"',
+        'adr = "docs/adr/../secret.md"',
+        'adr = "docs\\\\adr\\\\0001.md"',
+        'adr = "/docs/adr/0001.md"',
+        'adr = "docs/adr/"',
+        'adr = "other/0001.md"',
+        'adr = "docs/adr/0001\\n.md"',
+        'adr = "docs/adr/0001\\u0000.md"',
+    ],
+)
+def test_parse_audit_exception_optional_fields_reject_invalid(extra_toml: str) -> None:
+    raw_toml = (
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+        'reason = "No upstream fix yet"\n'
+        'expires_at = "2026-06-30"\n'
+        f"{extra_toml}\n"
+    )
+
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(tomllib.loads(raw_toml))
+
+    assert "unknown key `audit`" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "raw_toml",
+    [
+        "",
+        "[audit]\nexceptions = []\n",
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\n'
+            'expires_at = "2026-06-30"\n'
+        ),
+        (
+            '[[audit.exceptions]]\nid = "GHSA-abcd-1234-ef56"\n'
+            'reason = "  Mitigated at edge  "\n'
+            'expires_at = "2026-07-15"\n'
+            'package = "foo_bar.baz-1"\n'
+            "only_when_unfixed = false\n"
+            'adr = "docs/adr/0072-audit-deps-waivers.md"\n'
+        ),
+    ],
+)
+def test_audit_schema_parity_valid_between_config_and_audit_deps(
+    tmp_path: Path, raw_toml: str
+) -> None:
+    cfg_path = tmp_path / ".harness" / "config.toml"
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(raw_toml, encoding="utf-8")
+
+    cfg = config.parse(tomllib.loads(raw_toml))
+    loaded = audit_deps.load_exceptions(tmp_path)
+
+    cfg_tuples = tuple(
+        (e.id, e.reason, e.expires_at, e.package, e.only_when_unfixed, e.adr)
+        for e in cfg.audit.exceptions
+    )
+    loaded_tuples = tuple(
+        (e.id, e.reason, e.expires_at, e.package, e.only_when_unfixed, e.adr) for e in loaded
+    )
+    assert cfg_tuples == loaded_tuples
+
+
+@pytest.mark.parametrize(
+    "raw_toml",
+    [
+        "[audit]\nunknown = true\n",
+        'audit = "not-a-table"\n',
+        '[audit]\nexceptions = "not-a-list"\n',
+        '[audit]\nexceptions = ["not-a-table"]\n',
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\nextra = "x"\n'
+        ),
+        '[[audit.exceptions]]\nreason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n',
+        (
+            '[[audit.exceptions]]\nid = "--ignore-vuln"\n'
+            'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n'
+        ),
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "too short"\nexpires_at = "2026-06-30"\n'
+        ),
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\nexpires_at = "2026-02-30"\n'
+        ),
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\nexpires_at = 2026-06-30\n'
+        ),
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "First waiver entry"\nexpires_at = "2026-06-30"\n'
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "Duplicate waiver entry"\nexpires_at = "2026-07-15"\n'
+        ),
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\npackage = "-pkg"\n'
+        ),
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n'
+            'only_when_unfixed = "true"\n'
+        ),
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n'
+            'adr = "../etc/passwd"\n'
+        ),
+    ],
+)
+def test_audit_schema_parity_invalid_between_config_and_audit_deps(
+    tmp_path: Path, raw_toml: str
+) -> None:
+    cfg_path = tmp_path / ".harness" / "config.toml"
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(raw_toml, encoding="utf-8")
+
+    with pytest.raises(ConfigError) as excinfo:
+        config.parse(tomllib.loads(raw_toml))
+
+    assert "unknown key `audit`" not in str(excinfo.value)
+
+    with pytest.raises(audit_deps.AuditConfigError):
+        audit_deps.load_exceptions(tmp_path)
+
+
+def test_audit_utf8_bom_parity_between_config_load_and_audit_deps(tmp_path: Path) -> None:
+    core_path = tmp_path / ".harness" / "core.toml"
+    core_path.parent.mkdir(parents=True, exist_ok=True)
+    core_path.write_text(CORE, encoding="utf-8")
+
+    raw_toml = (
+        "\ufeff"
+        '[[audit.exceptions]]\nid = "GHSA-abcd-1234-ef56"\n'
+        'reason = "Mitigated at gateway"\n'
+        'expires_at = "2026-07-15"\n'
+        'package = "Pillow"\n'
+        "only_when_unfixed = false\n"
+        'adr = "docs/adr/0072-audit-deps-waivers.md"\n'
+    )
+    cfg_path = tmp_path / ".harness" / "config.toml"
+    cfg_path.write_bytes(raw_toml.encode("utf-8"))
+
+    cfg = config.load(cfg_path)
+    loaded = audit_deps.load_exceptions(tmp_path)
+
+    cfg_tuples = tuple(
+        (e.id, e.reason, e.expires_at, e.package, e.only_when_unfixed, e.adr)
+        for e in cfg.audit.exceptions
+    )
+    loaded_tuples = tuple(
+        (e.id, e.reason, e.expires_at, e.package, e.only_when_unfixed, e.adr) for e in loaded
+    )
+    assert len(loaded_tuples) == 1
+    assert cfg_tuples == loaded_tuples

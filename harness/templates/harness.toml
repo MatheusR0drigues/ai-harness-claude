@@ -42,3 +42,12 @@ exempt_paths = []
 # role = "producer" # "producer" | "consumer" | "peer"
 # peers = ["public-storefront"]
 # contracts = ["contracts/item.v1.schema.json", "contracts/item.v1.schema.sha256"]
+
+# Waivers temporarios opcionais para o gate `py-audit` (fail-closed; maximo 90 dias):
+# [[audit.exceptions]]
+# id = "CVE-2026-137940"           # obrigatorio: CVE-..., GHSA-... ou PYSEC-...
+# reason = "Sem correcao upstream no PyPI; monitorando release." # obrigatorio (>= 10 chars)
+# expires_at = "2026-08-29"        # obrigatorio: "YYYY-MM-DD" (inclusivo, maximo 90 dias)
+# package = "pillow"               # opcional (normalizado PEP 503)
+# only_when_unfixed = true         # opcional (padrao true; bloqueia ao surgir fix_versions)
+# adr = "docs/adr/0001-waiver.md"  # opcional (caminho relativo sob docs/adr/)

@@ -98,3 +98,18 @@ regras; o restante é responsabilidade de quem escreve e de quem revisa.
 
 Rode `python .harness/runtime/verify.py --fast` entre tarefas e `python .harness/runtime/verify.py`
 antes de declarar a entrega concluída.
+
+### Exceções temporárias em `py-audit`
+
+Quando uma vulnerabilidade em `uv.lock` não tiver correção upstream disponível, declare um waiver
+temporário via `[[audit.exceptions]]` em `.harness/config.toml`:
+
+- **Obrigatórios:** `id` (`CVE-*`, `GHSA-*` ou `PYSEC-*`), `reason` (mínimo de 10 caracteres) e
+  `expires_at` (string `"YYYY-MM-DD"`, validade inclusiva de no máximo 90 dias).
+- **Opcionais:** `package` (nome normalizado segundo PEP 503), `only_when_unfixed` (padrão `true`)
+  e `adr` (caminho relativo sob `docs/adr/`).
+- **Política *fail-closed*:** o gate falha se o waiver estiver vencido, exceder 90 dias ou se
+  surgir `fix_versions` com `only_when_unfixed = true` (em sobreposição de waivers, prevalece o
+  mais restritivo).
+- **Governança:** todo waiver exige revisão humana explícita em PR; nunca pule ou desative
+  `py-audit` em execução offline.

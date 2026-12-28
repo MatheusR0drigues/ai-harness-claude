@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import tomllib
 from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Literal, cast
 
@@ -65,6 +66,7 @@ TOP_LEVEL_KEYS = frozenset(
         "agents",
         "init",
         "ecosystem",
+        "audit",
     }
 )
 PROJECT_KEYS = frozenset({"name", "profile"})
@@ -110,6 +112,19 @@ PACK_HOOK_EVENTS = (
     "Stop",
 )
 DEFAULT_HOOK_TIMEOUT = 30
+AUDIT_KEYS = frozenset({"exceptions"})
+AUDIT_EXCEPTION_KEYS = frozenset(
+    {"id", "reason", "expires_at", "package", "only_when_unfixed", "adr"}
+)
+AUDIT_EXCEPTION_REQUIRED = ("id", "reason", "expires_at")
+AUDIT_ID_RE = re.compile(
+    r"^(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|PYSEC-\d{4}-\d+)$"
+)
+AUDIT_PACKAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+AUDIT_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+AUDIT_MIN_REASON_LEN = 10
+AUDIT_ADR_PREFIX = "docs/adr/"
+_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 CATALOG_RELATIVE = Path("harness") / "catalog.toml"
 SKILL_REGIMES = ("core", "profile", "constellation", "standalone", "meta")
 VALID_PROFILES = (1, 2, 3)
@@ -280,6 +295,25 @@ class EcosystemSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class AuditException:
+    """Declarative temporary waiver for a known dependency advisory."""
+
+    id: str
+    reason: str
+    expires_at: date
+    package: str = ""
+    only_when_unfixed: bool = True
+    adr: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class AuditSettings:
+    """Validated dependency audit exception settings read from [audit]."""
+
+    exceptions: tuple[AuditException, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessConfig:
     project_name: str
     exempt_paths: tuple[str, ...]
@@ -300,6 +334,7 @@ class HarnessConfig:
     agents_allow_override: tuple[str, ...] = ()
     init_skip_templates: tuple[str, ...] = ()
     ecosystem: EcosystemSettings = EcosystemSettings()
+    audit: AuditSettings = AuditSettings()
 
 
 @dataclass(frozen=True, slots=True)
@@ -754,6 +789,100 @@ def _parse_ecosystem(value: object) -> EcosystemSettings:
     )
 
 
+def _validate_audit_adr(raw: object, index: int) -> str:
+    where = f"audit.exceptions[{index}].adr"
+    if not isinstance(raw, str) or not raw:
+        raise ConfigError(f"{where} must be a non-empty relative path under {AUDIT_ADR_PREFIX}")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ConfigError(f"{where} must not contain control characters")
+    if "\\" in raw or raw.startswith("/") or _DRIVE_PREFIX_RE.match(raw) is not None:
+        raise ConfigError(f"{where} must be a relative POSIX path under {AUDIT_ADR_PREFIX}")
+    if not raw.startswith(AUDIT_ADR_PREFIX):
+        raise ConfigError(f"{where} must start with {AUDIT_ADR_PREFIX}")
+    parts = raw.split("/")
+    if len(parts) < 3 or any(part in ("", ".", "..") for part in parts):
+        raise ConfigError(f"{where} must point to a file inside {AUDIT_ADR_PREFIX}")
+    return raw
+
+
+def _parse_audit_exception(item: object, index: int, seen_ids: set[str]) -> AuditException:
+    where = f"audit.exceptions[{index}]"
+    entry = _table(item, where)
+    _check_keys(entry, AUDIT_EXCEPTION_KEYS, where)
+    missing = [key for key in AUDIT_EXCEPTION_REQUIRED if key not in entry]
+    if missing:
+        raise ConfigError(f"{where}: missing required key(s): {', '.join(missing)}")
+
+    raw_id = entry["id"]
+    if not isinstance(raw_id, str) or AUDIT_ID_RE.fullmatch(raw_id) is None:
+        raise ConfigError(
+            f"{where}.id must match CVE-YYYY-NNNN+, GHSA-xxxx-xxxx-xxxx, or PYSEC-YYYY-N+"
+        )
+    norm_id = raw_id.casefold()
+    if norm_id in seen_ids:
+        raise ConfigError(f"duplicate audit exception id `{raw_id}`")
+    seen_ids.add(norm_id)
+
+    raw_reason = entry["reason"]
+    if not isinstance(raw_reason, str) or len(raw_reason.strip()) < AUDIT_MIN_REASON_LEN:
+        raise ConfigError(
+            f"{where}.reason must be a string with at least {AUDIT_MIN_REASON_LEN} characters"
+        )
+
+    raw_expires = entry["expires_at"]
+    if not isinstance(raw_expires, str) or AUDIT_DATE_RE.fullmatch(raw_expires) is None:
+        raise ConfigError(f"{where}.expires_at must be an ISO date string YYYY-MM-DD")
+    try:
+        expires_at = date.fromisoformat(raw_expires)
+    except ValueError as exc:
+        raise ConfigError(
+            f"{where}.expires_at is not a valid calendar date: {raw_expires}"
+        ) from exc
+
+    package = ""
+    if "package" in entry:
+        raw_package = entry["package"]
+        if not isinstance(raw_package, str) or AUDIT_PACKAGE_RE.fullmatch(raw_package) is None:
+            raise ConfigError(f"{where}.package must be a valid package name")
+        package = raw_package
+
+    only_when_unfixed = True
+    if "only_when_unfixed" in entry:
+        raw_unfixed = entry["only_when_unfixed"]
+        if not isinstance(raw_unfixed, bool):
+            raise ConfigError(f"{where}.only_when_unfixed must be a boolean")
+        only_when_unfixed = raw_unfixed
+
+    adr = _validate_audit_adr(entry["adr"], index) if "adr" in entry else ""
+
+    return AuditException(
+        id=raw_id,
+        reason=raw_reason.strip(),
+        expires_at=expires_at,
+        package=package,
+        only_when_unfixed=only_when_unfixed,
+        adr=adr,
+    )
+
+
+def _parse_audit(value: object) -> AuditSettings:
+    if value is None:
+        return AuditSettings()
+    table = _table(value, "audit")
+    _check_keys(table, AUDIT_KEYS, "audit")
+    if "exceptions" not in table:
+        return AuditSettings()
+    raw_exceptions = table["exceptions"]
+    if not isinstance(raw_exceptions, list):
+        raise ConfigError("audit.exceptions must be an array of tables")
+    seen_ids: set[str] = set()
+    exceptions = tuple(
+        _parse_audit_exception(item, index, seen_ids)
+        for index, item in enumerate(cast(list[object], raw_exceptions))
+    )
+    return AuditSettings(exceptions=exceptions)
+
+
 def parse(data: dict[str, object], *, config_label: str = "harness.toml") -> HarnessConfig:
     _check_keys(data, TOP_LEVEL_KEYS, config_label)
     project = _table(data.get("project", {}), "project")
@@ -796,6 +925,7 @@ def parse(data: dict[str, object], *, config_label: str = "harness.toml") -> Har
         agents_allow_override=agents_allow_override,
         init_skip_templates=init_skip_templates,
         ecosystem=_parse_ecosystem(data.get("ecosystem")),
+        audit=_parse_audit(data.get("audit")),
     )
 
 

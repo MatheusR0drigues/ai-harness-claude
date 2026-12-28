@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from collections.abc import Sequence
+from datetime import date, timedelta
 from pathlib import Path
 
 import audit_deps
@@ -28,6 +29,25 @@ class FakeRunner:
     def __call__(self, command: Sequence[str]) -> Completed:
         self.calls.append(list(command))
         return self.responses[len(self.calls) - 1]
+
+
+class JsonFakeRunner(FakeRunner):
+    """FakeRunner that optionally writes text to `--output` during pip-audit invocations."""
+
+    def __init__(self, *responses: Completed, output_text: str | None = None) -> None:
+        super().__init__(*responses)
+        self.output_text = output_text
+
+    def __call__(self, command: Sequence[str]) -> Completed:
+        completed = super().__call__(command)
+        if self.output_text is not None and "--output" in command:
+            idx = list(command).index("--output")
+            Path(command[idx + 1]).write_text(self.output_text, encoding="utf-8")
+        return completed
+
+
+def _pip_audit_json(dependencies: list[dict[str, object]]) -> str:
+    return json.dumps({"dependencies": dependencies})
 
 
 OK = Completed(0, "")
@@ -137,6 +157,1182 @@ def test_subprocess_runner_reports_timeout(tmp_path: Path, monkeypatch: pytest.M
 
     assert result.returncode == 124
     assert audit_deps.is_network_error(result.output)
+
+
+def _write_waiver_config(
+    repo: Path,
+    entries_toml: str,
+    *,
+    rel_path: str = ".harness/config.toml",
+) -> Path:
+    return write(repo / rel_path, entries_toml)
+
+
+def test_audit_load_exceptions_required_and_optional_keys(tmp_path: Path) -> None:
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "No upstream fix yet"
+expires_at = "2026-06-30"
+
+[[audit.exceptions]]
+id = "GHSA-abcd-1234-ef56"
+reason = "Mitigated at gateway"
+expires_at = "2026-07-15"
+package = "Pillow"
+only_when_unfixed = false
+adr = "docs/adr/0072-audit-deps-waivers.md"
+""",
+    )
+
+    exceptions = audit_deps.load_exceptions(tmp_path)
+
+    assert isinstance(exceptions, tuple)
+    assert len(exceptions) == 2
+
+    first, second = exceptions
+    assert isinstance(first.expires_at, date)
+    assert first == audit_deps.AuditException(
+        id="CVE-2026-137940",
+        reason="No upstream fix yet",
+        expires_at=date(2026, 6, 30),
+        package="",
+        only_when_unfixed=True,
+        adr="",
+    )
+    assert second == audit_deps.AuditException(
+        id="GHSA-abcd-1234-ef56",
+        reason="Mitigated at gateway",
+        expires_at=date(2026, 7, 15),
+        package="Pillow",
+        only_when_unfixed=False,
+        adr="docs/adr/0072-audit-deps-waivers.md",
+    )
+
+
+@pytest.mark.parametrize(
+    "raw_config",
+    [
+        "[audit]\nunknown = true\n",
+        'audit = "not-a-table"\n',
+        '[audit]\nexceptions = "not-a-list"\n',
+        '[audit]\nexceptions = ["not-a-table"]\n',
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\nextra = "x"\n'
+        ),
+        '[[audit.exceptions]]\nreason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n',
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\nexpires_at = "2026-06-30"\n',
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\nreason = "No upstream fix yet"\n',
+        (
+            '[[audit.exceptions]]\nid = 123\nreason = "No upstream fix yet"\n'
+            'expires_at = "2026-06-30"\n'
+        ),
+        ('[[audit.exceptions]]\nid = "CVE-2026-137940"\nreason = 123\nexpires_at = "2026-06-30"\n'),
+    ],
+)
+def test_audit_load_exceptions_invalid_schema_exits_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    raw_config: str,
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(tmp_path, raw_config)
+    runner = FakeRunner()
+
+    with pytest.raises(audit_deps.AuditConfigError):
+        audit_deps.load_exceptions(tmp_path)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    assert code == 2
+    assert runner.calls == []
+    assert "HARNESS CONFIG INVALID" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("vuln_id", "valid"),
+    [
+        ("CVE-2026-137940", True),
+        ("CVE-2024-1234", True),
+        ("GHSA-abcd-1234-ef56", True),
+        ("PYSEC-2025-42", True),
+        ("--ignore-vuln", False),
+        ("-CVE-2026-1234", False),
+        ("CVE-2026-1234 extra", False),
+        (" CVE-2026-1234", False),
+        ("cve-2026-1234", False),
+        ("GHSA-ABCD-1234-EF56", False),
+        ("pysec-2025-42", False),
+        ("CVE-2026-1234\n", False),
+        ("CVE-2026-1234\x00", False),
+        ("CVE-2026-123", False),
+        ("OSV-2026-1", False),
+        ("", False),
+    ],
+)
+def test_audit_exception_id_allowlist_and_injection_rejection(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    vuln_id: str,
+    valid: bool,
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        (
+            f"[[audit.exceptions]]\nid = {json.dumps(vuln_id)}\n"
+            'reason = "No upstream fix yet"\nexpires_at = "2026-06-30"\n'
+        ),
+    )
+
+    if valid:
+        loaded = audit_deps.load_exceptions(tmp_path)
+        assert len(loaded) == 1
+        assert loaded[0].id == vuln_id
+        return
+
+    runner = FakeRunner()
+    with pytest.raises(audit_deps.AuditConfigError):
+        audit_deps.load_exceptions(tmp_path)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    assert code == 2
+    assert runner.calls == []
+    assert "HARNESS CONFIG INVALID" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("reason", "valid"),
+    [
+        ("", False),
+        ("          ", False),
+        ("too short", False),
+        ("  123456789  ", False),
+        ("1234567890", True),
+        ("  1234567890  ", True),
+    ],
+)
+def test_audit_exception_reason_min_length(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    reason: str,
+    valid: bool,
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            f"reason = {json.dumps(reason)}\n"
+            'expires_at = "2026-06-30"\n'
+        ),
+    )
+
+    if valid:
+        loaded = audit_deps.load_exceptions(tmp_path)
+        assert len(loaded) == 1
+        return
+
+    runner = FakeRunner()
+    with pytest.raises(audit_deps.AuditConfigError):
+        audit_deps.load_exceptions(tmp_path)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    assert code == 2
+    assert runner.calls == []
+    assert "HARNESS CONFIG INVALID" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("raw_expires_at", "valid"),
+    [
+        ('"2026-06-30"', True),
+        ('"2026-02-30"', False),
+        ('"2026-06-30T00:00:00Z"', False),
+        ("2026-06-30", False),
+        ("20260630", False),
+        ("true", False),
+    ],
+)
+def test_audit_exception_expires_at_iso_date_validation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    raw_expires_at: str,
+    valid: bool,
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\n'
+            f"expires_at = {raw_expires_at}\n"
+        ),
+    )
+
+    if valid:
+        loaded = audit_deps.load_exceptions(tmp_path)
+        assert len(loaded) == 1
+        assert loaded[0].expires_at == date(2026, 6, 30)
+        return
+
+    runner = FakeRunner()
+    with pytest.raises(audit_deps.AuditConfigError):
+        audit_deps.load_exceptions(tmp_path)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    assert code == 2
+    assert runner.calls == []
+    assert "HARNESS CONFIG INVALID" in capsys.readouterr().out
+
+
+def test_audit_exception_duplicate_id_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "First waiver entry"
+expires_at = "2026-06-30"
+
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Duplicate waiver entry"
+expires_at = "2026-07-15"
+""",
+    )
+    runner = FakeRunner()
+
+    with pytest.raises(audit_deps.AuditConfigError):
+        audit_deps.load_exceptions(tmp_path)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    assert code == 2
+    assert runner.calls == []
+    assert "HARNESS CONFIG INVALID" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("extra_toml", "valid"),
+    [
+        ('package = "pillow"', True),
+        ('package = "Pillow"', True),
+        ('package = "foo_bar.baz-1"', True),
+        ('package = ""', False),
+        ('package = "-pillow"', False),
+        ('package = "pillow extra"', False),
+        ("only_when_unfixed = true", True),
+        ("only_when_unfixed = false", True),
+        ('only_when_unfixed = "true"', False),
+        ("only_when_unfixed = 1", False),
+        ('adr = "docs/adr/0072-audit-deps-waivers.md"', True),
+        ('adr = "../etc/passwd"', False),
+        ('adr = "docs/adr/../secret.md"', False),
+        ('adr = "docs\\\\adr\\\\0001.md"', False),
+        ('adr = "/docs/adr/0001.md"', False),
+        ('adr = "docs/adr/"', False),
+        ('adr = "other/0001.md"', False),
+        ('adr = "docs/adr/0001\\n.md"', False),
+        ('adr = "docs/adr/0001\\u0000.md"', False),
+    ],
+)
+def test_audit_exception_optional_fields_validation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    extra_toml: str,
+    valid: bool,
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        (
+            '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+            'reason = "No upstream fix yet"\n'
+            'expires_at = "2026-06-30"\n'
+            f"{extra_toml}\n"
+        ),
+    )
+
+    if valid:
+        loaded = audit_deps.load_exceptions(tmp_path)
+        assert len(loaded) == 1
+        return
+
+    runner = FakeRunner()
+    with pytest.raises(audit_deps.AuditConfigError):
+        audit_deps.load_exceptions(tmp_path)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    assert code == 2
+    assert runner.calls == []
+    assert "HARNESS CONFIG INVALID" in capsys.readouterr().out
+
+
+def test_audit_load_exceptions_prefers_dotdir_config_and_keeps_legacy_behavior_when_empty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+
+    assert audit_deps.load_exceptions(tmp_path) == ()
+
+    runner_no_cfg = FakeRunner(OK, Completed(0, "No known vulnerabilities found"))
+    code = audit_deps.main([], tmp_path, runner=runner_no_cfg, today=date(2026, 6, 1))
+    assert code == 0
+    assert OK_BANNER in capsys.readouterr().out
+    assert runner_no_cfg.calls[1][:4] == ["uv", "run", "--frozen", "pip-audit"]
+    assert "--format" not in runner_no_cfg.calls[1]
+
+    write(tmp_path / "harness.toml", '[project]\nname = "demo"\n[audit]\nexceptions = []\n')
+    assert audit_deps.load_exceptions(tmp_path) == ()
+
+    runner_empty = FakeRunner(OK, Completed(0, "No known vulnerabilities found"))
+    code = audit_deps.main([], tmp_path, runner=runner_empty, today=date(2026, 6, 1))
+    assert code == 0
+    assert "--format" not in runner_empty.calls[1]
+    capsys.readouterr()
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "PYSEC-2025-42"
+reason = "Fallback legacy harness config"
+expires_at = "2026-06-30"
+""",
+        rel_path="harness.toml",
+    )
+    fallback_loaded = audit_deps.load_exceptions(tmp_path)
+    assert [exc.id for exc in fallback_loaded] == ["PYSEC-2025-42"]
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Dotdir config takes precedence"
+expires_at = "2026-06-30"
+""",
+        rel_path=".harness/config.toml",
+    )
+    dotdir_loaded = audit_deps.load_exceptions(tmp_path)
+    assert [exc.id for exc in dotdir_loaded] == ["CVE-2026-137940"]
+
+
+@pytest.mark.parametrize("config_rel", [".harness/config.toml", "harness.toml"])
+@pytest.mark.parametrize(
+    "raw_bytes",
+    [
+        b"[audit]\nexceptions = [\n",
+        b"\xff\xfe[audit]\n",
+    ],
+)
+def test_audit_main_malformed_toml_or_invalid_utf8_exits_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    config_rel: str,
+    raw_bytes: bytes,
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    cfg_path = tmp_path / config_rel
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_bytes(raw_bytes)
+    runner = FakeRunner()
+
+    with pytest.raises(audit_deps.AuditConfigError):
+        audit_deps.load_exceptions(tmp_path)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    assert code == 2
+    assert runner.calls == []
+    assert "HARNESS CONFIG INVALID" in capsys.readouterr().out
+
+
+def test_audit_fails_before_subprocess_when_waiver_expired(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date(2026, 6, 1)
+    exc_today = audit_deps.AuditException(
+        id="CVE-2026-137940",
+        reason="Expires at end of today",
+        expires_at=today,
+    )
+    assert audit_deps.validate_exception_dates((exc_today,), today) == ((), ())
+
+    runner_today = FakeRunner(Completed(2, "lockfile out of date"))
+    ok_today, _ = audit(runner_today, tmp_path, exceptions=(exc_today,), today=today)
+    assert not ok_today
+    assert len(runner_today.calls) == 1
+    assert runner_today.calls[0][:3] == ["uv", "export", "--frozen"]
+
+    exc_expired = audit_deps.AuditException(
+        id="CVE-2026-137940",
+        reason="Expired yesterday",
+        expires_at=today - timedelta(days=1),
+    )
+    assert audit_deps.validate_exception_dates((exc_expired,), today) == ((exc_expired,), ())
+
+    runner_expired = FakeRunner()
+    ok_expired, report_expired = audit(
+        runner_expired, tmp_path, exceptions=(exc_expired,), today=today
+    )
+    assert not ok_expired
+    assert runner_expired.calls == []
+    assert "CVE-2026-137940" in report_expired
+    assert "2026-05-31" in report_expired
+
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "First expired waiver"
+expires_at = "2026-05-31"
+
+[[audit.exceptions]]
+id = "PYSEC-2025-42"
+reason = "Second expired waiver"
+expires_at = "2026-05-01"
+""",
+    )
+    runner_multi = FakeRunner()
+    code = audit_deps.main([], tmp_path, runner=runner_multi, today=today)
+    out = capsys.readouterr().out
+    assert code == 1
+    assert runner_multi.calls == []
+    assert FAIL_BANNER in out
+    assert "CVE-2026-137940" in out
+    assert "2026-05-31" in out
+    assert "PYSEC-2025-42" in out
+    assert "2026-05-01" in out
+
+
+def test_audit_fails_before_subprocess_when_waiver_exceeds_90_days(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date(2026, 6, 1)
+    exc_90 = audit_deps.AuditException(
+        id="CVE-2026-137940",
+        reason="Exactly 90 days validity",
+        expires_at=today + timedelta(days=90),
+    )
+    assert exc_90.expires_at == date(2026, 8, 30)
+    assert audit_deps.validate_exception_dates((exc_90,), today) == ((), ())
+
+    runner_90 = FakeRunner(Completed(2, "lockfile out of date"))
+    ok_90, _ = audit(runner_90, tmp_path, exceptions=(exc_90,), today=today)
+    assert not ok_90
+    assert len(runner_90.calls) == 1
+    assert runner_90.calls[0][:3] == ["uv", "export", "--frozen"]
+
+    exc_91 = audit_deps.AuditException(
+        id="CVE-2026-137940",
+        reason="Exceeds 90 days validity",
+        expires_at=today + timedelta(days=91),
+    )
+    assert exc_91.expires_at == date(2026, 8, 31)
+    assert audit_deps.validate_exception_dates((exc_91,), today) == ((), (exc_91,))
+
+    runner_91 = FakeRunner()
+    ok_91, report_91 = audit(runner_91, tmp_path, exceptions=(exc_91,), today=today)
+    assert not ok_91
+    assert runner_91.calls == []
+    assert "CVE-2026-137940" in report_91
+    assert "2026-08-31" in report_91
+    assert "90" in report_91
+
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Exceeds maximum waiver validity"
+expires_at = "2026-08-31"
+""",
+    )
+    runner_main = FakeRunner()
+    code = audit_deps.main([], tmp_path, runner=runner_main, today=today)
+    out = capsys.readouterr().out
+    assert code == 1
+    assert runner_main.calls == []
+    assert FAIL_BANNER in out
+    assert "CVE-2026-137940" in out
+    assert "2026-08-31" in out
+    assert "90" in out
+
+
+def test_audit_json_command_never_interpolates_waiver_values_in_argv(
+    tmp_path: Path,
+) -> None:
+    req = tmp_path / "requirements-locked.txt"
+    out_json = tmp_path / "pip-audit.json"
+    assert audit_deps.audit_json_command(req, out_json) == [
+        "uv",
+        "run",
+        "--frozen",
+        "pip-audit",
+        "--requirement",
+        str(req),
+        "--no-deps",
+        "--disable-pip",
+        "--progress-spinner",
+        "off",
+        "--format",
+        "json",
+        "--aliases",
+        "--output",
+        str(out_json),
+    ]
+
+    legacy_runner = FakeRunner(OK, Completed(0, "No known vulnerabilities found"))
+    ok_legacy, _ = audit(legacy_runner, tmp_path, exceptions=(), today=date(2026, 6, 1))
+    assert ok_legacy
+    assert "--format" not in legacy_runner.calls[1]
+    assert "--aliases" not in legacy_runner.calls[1]
+    assert "--output" not in legacy_runner.calls[1]
+
+    waiver = audit_deps.AuditException(
+        id="CVE-2026-137940",
+        reason="No upstream fix published yet",
+        expires_at=date(2026, 6, 30),
+        package="Pillow",
+        adr="docs/adr/0072-audit-deps-waivers.md",
+    )
+    payload = _pip_audit_json(
+        [
+            {
+                "name": "Pillow",
+                "version": "13.0.0",
+                "vulns": [{"id": "CVE-2026-137940", "fix_versions": []}],
+            }
+        ]
+    )
+    json_runner = JsonFakeRunner(OK, Completed(1, ""), output_text=payload)
+    ok_json, _ = audit(json_runner, tmp_path, exceptions=(waiver,), today=date(2026, 6, 1))
+
+    assert ok_json
+    pip_cmd = json_runner.calls[1]
+    assert "--format" in pip_cmd
+    assert "json" in pip_cmd
+    assert "--aliases" in pip_cmd
+    assert "--output" in pip_cmd
+    joined_cmd = " ".join(pip_cmd)
+    for forbidden in (waiver.id, waiver.reason, waiver.package, waiver.adr):
+        assert forbidden not in joined_cmd
+
+
+def test_audit_fail_closed_on_missing_lock_export_tool_or_offline_with_waivers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date(2026, 6, 1)
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "No upstream fix yet"
+expires_at = "2026-06-30"
+package = "pillow"
+""",
+    )
+
+    no_lock_runner = FakeRunner()
+    assert audit_deps.main([], tmp_path, runner=no_lock_runner, today=today) == 1
+    assert no_lock_runner.calls == []
+    assert "uv.lock" in capsys.readouterr().out
+
+    write(tmp_path / "uv.lock", "version = 1\n")
+
+    export_fail_runner = FakeRunner(Completed(2, "lockfile out of date"))
+    assert audit_deps.main([], tmp_path, runner=export_fail_runner, today=today) == 1
+    assert len(export_fail_runner.calls) == 1
+    assert "uv export --frozen" in capsys.readouterr().out
+
+    missing_tool_runner = JsonFakeRunner(
+        OK,
+        Completed(2, "error: Failed to spawn: `pip-audit`"),
+        output_text=None,
+    )
+    assert audit_deps.main([], tmp_path, runner=missing_tool_runner, today=today) == 1
+    assert audit_deps.MISSING_TOOL_HINT in capsys.readouterr().out
+
+    offline_runner = JsonFakeRunner(
+        OK,
+        Completed(1, "requests.exceptions.ConnectionError: Max retries exceeded"),
+        output_text=None,
+    )
+    assert audit_deps.main([], tmp_path, runner=offline_runner, today=today) == 1
+    offline_out = capsys.readouterr().out
+    assert audit_deps.OFFLINE_HINT in offline_out
+    assert "JSON report is missing" not in offline_out
+
+
+@pytest.mark.parametrize(
+    ("returncode", "output_text"),
+    [
+        (0, None),
+        (1, None),
+        (0, ""),
+        (1, "{not-valid-json"),
+        (0, "[]"),
+        (0, '{"dependencies": "not-a-list"}'),
+        (
+            1,
+            json.dumps(
+                {
+                    "dependencies": [
+                        {
+                            "name": "pillow",
+                            "version": "13.0.0",
+                            "vulns": [{"fix_versions": []}],
+                        }
+                    ]
+                }
+            ),
+        ),
+        (
+            1,
+            json.dumps(
+                {
+                    "dependencies": [
+                        {
+                            "name": "pillow",
+                            "version": "13.0.0",
+                            "vulns": [{"id": "CVE-2026-137940", "fix_versions": "13.0.1"}],
+                        }
+                    ]
+                }
+            ),
+        ),
+        (2, json.dumps({"dependencies": []})),
+        (
+            1,
+            json.dumps(
+                {
+                    "dependencies": [
+                        {"name": "pillow", "version": "13.0.0", "vulns": []},
+                    ]
+                }
+            ),
+        ),
+    ],
+)
+def test_audit_json_fail_closed_on_missing_empty_malformed_schema_or_rc_mismatch(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    returncode: int,
+    output_text: str | None,
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "No upstream fix yet"
+expires_at = "2026-06-30"
+""",
+    )
+    runner = JsonFakeRunner(OK, Completed(returncode, "pip-audit error"), output_text=output_text)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert FAIL_BANNER in out
+
+
+def test_audit_json_matching_aliases_pep503_package_and_partial_coverage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date(2026, 6, 1)
+    write(tmp_path / "uv.lock", "version = 1\n")
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Waiver declared by CVE matching PYSEC alias"
+expires_at = "2026-06-30"
+package = "pillow"
+""",
+    )
+    alias_payload = _pip_audit_json(
+        [
+            {
+                "name": "Pillow",
+                "version": "13.0.0",
+                "vulns": [
+                    {
+                        "id": "PYSEC-2026-1",
+                        "aliases": ["cve-2026-137940"],
+                        "fix_versions": [],
+                    }
+                ],
+            }
+        ]
+    )
+    code = audit_deps.main(
+        [],
+        tmp_path,
+        runner=JsonFakeRunner(OK, Completed(1, ""), output_text=alias_payload),
+        today=today,
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert OK_BANNER in out
+    assert "AUDIT EXCEPTION:" in out
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "PYSEC-2026-1"
+reason = "Waiver declared by PYSEC matching CVE alias"
+expires_at = "2026-06-30"
+package = "foo_bar"
+""",
+    )
+    pep503_payload = _pip_audit_json(
+        [
+            {
+                "name": "foo.bar",
+                "version": "1.2.0",
+                "vulns": [
+                    {
+                        "id": "cve-2026-137940",
+                        "aliases": ["pysec-2026-1"],
+                        "fix_versions": [],
+                    }
+                ],
+            }
+        ]
+    )
+    code_pep = audit_deps.main(
+        [],
+        tmp_path,
+        runner=JsonFakeRunner(OK, Completed(1, ""), output_text=pep503_payload),
+        today=today,
+    )
+    out_pep = capsys.readouterr().out
+    assert code_pep == 0
+    assert OK_BANNER in out_pep
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "PYSEC-2026-1"
+reason = "Waiver using hyphenated PEP 503 package name"
+expires_at = "2026-06-30"
+package = "foo-bar"
+""",
+    )
+    hyphen_payload = _pip_audit_json(
+        [
+            {
+                "name": "foo_bar",
+                "version": "1.2.0",
+                "vulns": [{"id": "PYSEC-2026-1", "fix_versions": []}],
+            }
+        ]
+    )
+    code_hyphen = audit_deps.main(
+        [],
+        tmp_path,
+        runner=JsonFakeRunner(OK, Completed(1, ""), output_text=hyphen_payload),
+        today=today,
+    )
+    assert code_hyphen == 0
+    assert OK_BANNER in capsys.readouterr().out
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Only covers pillow package"
+expires_at = "2026-06-30"
+package = "pillow"
+""",
+    )
+    other_pkg_payload = _pip_audit_json(
+        [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [{"id": "CVE-2026-137940", "fix_versions": []}],
+            },
+            {
+                "name": "other-pkg",
+                "version": "2.0.0",
+                "vulns": [{"id": "CVE-2026-137940", "fix_versions": []}],
+            },
+        ]
+    )
+    code_other = audit_deps.main(
+        [],
+        tmp_path,
+        runner=JsonFakeRunner(OK, Completed(1, ""), output_text=other_pkg_payload),
+        today=today,
+    )
+    out_other = capsys.readouterr().out
+    assert code_other == 1
+    assert FAIL_BANNER in out_other
+    assert "other-pkg" in out_other
+    assert "CVE-2026-137940" in out_other
+
+    second_vuln_payload = _pip_audit_json(
+        [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [
+                    {"id": "CVE-2026-137940", "fix_versions": []},
+                    {"id": "GHSA-xxxx-yyyy-zzzz", "fix_versions": ["13.0.1"]},
+                ],
+            }
+        ]
+    )
+    code_second = audit_deps.main(
+        [],
+        tmp_path,
+        runner=JsonFakeRunner(OK, Completed(1, ""), output_text=second_vuln_payload),
+        today=today,
+    )
+    out_second = capsys.readouterr().out
+    assert code_second == 1
+    assert FAIL_BANNER in out_second
+    assert "GHSA-xxxx-yyyy-zzzz" in out_second
+    assert "pillow" in out_second
+
+
+def test_audit_fails_when_only_when_unfixed_has_fix_versions_and_overlap_precedence(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date(2026, 6, 1)
+    write(tmp_path / "uv.lock", "version = 1\n")
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Waiting for pillow upstream fix"
+expires_at = "2026-06-30"
+package = "pillow"
+""",
+    )
+    fixed_payload = _pip_audit_json(
+        [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [{"id": "CVE-2026-137940", "fix_versions": ["13.0.1"]}],
+            }
+        ]
+    )
+    code_fixed = audit_deps.main(
+        [],
+        tmp_path,
+        runner=JsonFakeRunner(OK, Completed(1, ""), output_text=fixed_payload),
+        today=today,
+    )
+    out_fixed = capsys.readouterr().out
+    assert code_fixed == 1
+    assert FAIL_BANNER in out_fixed
+    assert "CVE-2026-137940" in out_fixed
+    assert "pillow" in out_fixed
+    assert "13.0.1" in out_fixed
+    assert "remove" in out_fixed.lower()
+    assert "upgrade" in out_fixed.lower() or "update" in out_fixed.lower()
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "PYSEC-2026-1"
+reason = "Permissive waiver on primary id"
+expires_at = "2026-06-30"
+only_when_unfixed = false
+
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Strict waiver on alias id"
+expires_at = "2026-06-30"
+only_when_unfixed = true
+""",
+    )
+    overlap_payload = _pip_audit_json(
+        [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [
+                    {
+                        "id": "PYSEC-2026-1",
+                        "aliases": ["CVE-2026-137940"],
+                        "fix_versions": ["13.0.1"],
+                    }
+                ],
+            }
+        ]
+    )
+    code_overlap = audit_deps.main(
+        [],
+        tmp_path,
+        runner=JsonFakeRunner(OK, Completed(1, ""), output_text=overlap_payload),
+        today=today,
+    )
+    out_overlap = capsys.readouterr().out
+    assert code_overlap == 1
+    assert FAIL_BANNER in out_overlap
+    assert "AUDIT EXCEPTION STALE" not in out_overlap
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "PYSEC-2026-1"
+reason = "Both waivers allow fixed versions"
+expires_at = "2026-06-30"
+only_when_unfixed = false
+
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Alias waiver also allows fixed versions"
+expires_at = "2026-06-30"
+only_when_unfixed = false
+""",
+    )
+    code_allowed = audit_deps.main(
+        [],
+        tmp_path,
+        runner=JsonFakeRunner(OK, Completed(1, ""), output_text=overlap_payload),
+        today=today,
+    )
+    out_allowed = capsys.readouterr().out
+    assert code_allowed == 0
+    assert "AUDIT EXCEPTION:" in out_allowed
+    assert OK_BANNER in out_allowed
+
+
+def test_audit_passes_with_ok_banner_when_all_vulns_waived(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "No upstream fix for pillow 13.0.0 yet"
+expires_at = "2026-06-30"
+package = "pillow"
+""",
+    )
+    payload = _pip_audit_json(
+        [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [{"id": "CVE-2026-137940", "fix_versions": []}],
+            }
+        ]
+    )
+    runner = JsonFakeRunner(OK, Completed(1, ""), output_text=payload)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=date(2026, 6, 1))
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert OK_BANNER in out
+    assert "AUDIT EXCEPTION:" in out
+    assert "AUDIT EXCEPTION STALE" not in out
+
+
+def test_audit_emits_structured_audit_exception_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date(2026, 6, 1)
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Line one\\nFORGED: fake\\t\\tline   two"
+expires_at = "2026-06-30"
+package = "Pillow"
+
+[[audit.exceptions]]
+id = "PYSEC-2026-1"
+reason = "Mitigated in deployment"
+expires_at = "2026-07-15"
+""",
+    )
+    payload = _pip_audit_json(
+        [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [{"id": "CVE-2026-137940", "fix_versions": []}],
+            },
+            {
+                "name": "demo-pkg",
+                "version": "0.1.0",
+                "vulns": [{"id": "PYSEC-2026-1", "fix_versions": []}],
+            },
+        ]
+    )
+    runner = JsonFakeRunner(OK, Completed(1, ""), output_text=payload)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=today)
+    lines = capsys.readouterr().out.splitlines()
+
+    assert code == 0
+    assert (
+        "AUDIT EXCEPTION: id=CVE-2026-137940 package=Pillow expires_at=2026-06-30 "
+        "reason=Line one FORGED: fake line two"
+    ) in lines
+    assert (
+        "AUDIT EXCEPTION: id=PYSEC-2026-1 expires_at=2026-07-15 reason=Mitigated in deployment"
+    ) in lines
+    assert not any(line.startswith("FORGED:") for line in lines)
+
+
+def test_audit_emits_stale_warning_without_failing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date(2026, 6, 1)
+    write(tmp_path / "uv.lock", "version = 1\n")
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Advisory withdrawn upstream"
+expires_at = "2026-06-30"
+""",
+    )
+    clean_payload = _pip_audit_json(
+        [{"name": "pillow", "version": "13.0.0", "vulns": []}],
+    )
+    runner = JsonFakeRunner(OK, Completed(0, ""), output_text=clean_payload)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=today)
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "AUDIT EXCEPTION STALE: id=CVE-2026-137940 expires_at=2026-06-30" in out
+    assert OK_BANNER in out
+
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "PYSEC-2026-1"
+reason = "Active matched waiver"
+expires_at = "2026-06-30"
+
+[[audit.exceptions]]
+id = "CVE-2026-137940"
+reason = "Advisory withdrawn upstream"
+expires_at = "2026-06-30"
+""",
+    )
+    mixed_payload = _pip_audit_json(
+        [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [{"id": "PYSEC-2026-1", "fix_versions": []}],
+            }
+        ]
+    )
+    mixed_runner = JsonFakeRunner(OK, Completed(1, ""), output_text=mixed_payload)
+    mixed_code = audit_deps.main([], tmp_path, runner=mixed_runner, today=today)
+    mixed_out = capsys.readouterr().out
+    assert mixed_code == 0
+    assert "AUDIT EXCEPTION: id=PYSEC-2026-1 expires_at=2026-06-30" in mixed_out
+    assert "AUDIT EXCEPTION STALE: id=CVE-2026-137940 expires_at=2026-06-30" in mixed_out
+    assert OK_BANNER in mixed_out
+
+
+def test_audit_load_exceptions_and_main_accept_utf8_bom(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = date(2026, 6, 1)
+    write(tmp_path / "uv.lock", "version = 1\n")
+    toml_body = (
+        '[[audit.exceptions]]\nid = "CVE-2026-137940"\n'
+        'reason = "BOM-prefixed config waiver"\n'
+        'expires_at = "2026-06-30"\n'
+    )
+    dotdir_cfg = tmp_path / ".harness" / "config.toml"
+    dotdir_cfg.parent.mkdir(parents=True, exist_ok=True)
+    dotdir_cfg.write_bytes(("\ufeff" + toml_body).encode("utf-8"))
+
+    loaded = audit_deps.load_exceptions(tmp_path)
+    assert [exc.id for exc in loaded] == ["CVE-2026-137940"]
+
+    payload = _pip_audit_json(
+        [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [{"id": "CVE-2026-137940", "fix_versions": []}],
+            }
+        ]
+    )
+    runner = JsonFakeRunner(OK, Completed(1, ""), output_text=payload)
+
+    code = audit_deps.main([], tmp_path, runner=runner, today=today)
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert OK_BANNER in out
+    assert "AUDIT EXCEPTION: id=CVE-2026-137940" in out
+
+
+def test_audit_resolve_config_ignores_directories(tmp_path: Path) -> None:
+    write(tmp_path / "uv.lock", "version = 1\n")
+    (tmp_path / ".harness" / "config.toml").mkdir(parents=True)
+    assert audit_deps.load_exceptions(tmp_path) == ()
+
+    (tmp_path / "harness.toml").mkdir()
+    assert audit_deps.load_exceptions(tmp_path) == ()
+    assert (
+        audit_deps.main(
+            [],
+            tmp_path,
+            runner=FakeRunner(OK, Completed(0, "No known vulnerabilities found")),
+            today=date(2026, 6, 1),
+        )
+        == 0
+    )
+
+    (tmp_path / "harness.toml").rmdir()
+    _write_waiver_config(
+        tmp_path,
+        """
+[[audit.exceptions]]
+id = "PYSEC-2025-42"
+reason = "Fallback when dotdir config is a directory"
+expires_at = "2026-06-30"
+""",
+        rel_path="harness.toml",
+    )
+
+    loaded = audit_deps.load_exceptions(tmp_path)
+    assert [exc.id for exc in loaded] == ["PYSEC-2025-42"]
 
 
 # check_test_determinism
