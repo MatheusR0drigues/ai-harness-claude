@@ -121,9 +121,12 @@ def test_databricks_rule_frontmatter_size_and_nine_domains() -> None:
     meta = check_structure.parse_front_matter(text)
     assert meta is not None
     assert check_structure.yaml_problems(text) == []
-    raw_paths = meta.get("paths")
-    assert isinstance(raw_paths, list)
-    globs = {item.strip() for item in raw_paths if item.strip()}
+    assert "paths" in meta
+    globs = {
+        ln.strip()[2:].strip().strip('"').strip("'")
+        for ln in text.splitlines()
+        if ln.startswith("  - ")
+    }
     expected_globs = {
         "databricks.yml",
         "resources/**/*.yml",

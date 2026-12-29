@@ -1,13 +1,18 @@
 # ai-harness
 
-Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.25.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
+Harness de engenharia de software open source para **Claude Code** (IDE e CLI/2.0), versão **0.26.0** ([CHANGELOG](CHANGELOG.md), licença [MIT](LICENSE)).
 
-O `ai-harness` transforma qualquer repositório em um ambiente seguro e verificável para agentes: regras universais em PT-BR, skills de workflow, subagentes nativos, hooks de ciclo de vida, guardas de segurança em tempo real e gates determinísticos. A partir da v0.4.0, tudo isso é projetado **dentro do próprio repositório** por um único comando (`cli.py init`), sem depender de instalação global ([ADR-0038](docs/adr/0038-standalone-kit-and-opensource-packaging.md)).
+O `ai-harness` transforma qualquer repositório em um ambiente seguro e verificável para agentes: regras universais em PT-BR, skills de workflow, subagentes nativos, hooks de ciclo de vida, guardas de segurança em tempo real e gates determinísticos. A partir da v0.4.0, tudo isso é projetado **dentro do próprio repositório** por um único comando (`cli.py init` ou `ai-harness init` via `uvx`), sem depender de instalação global ([ADR-0038](docs/adr/0038-standalone-kit-and-opensource-packaging.md)).
 
 > [!NOTE]
 > Em runtime, todos os scripts do harness (`scripts/harness/`, `plugin/scripts/` e `harness/packs/`) dependem apenas da biblioteca padrão do Python (`>= 3.11`, `[project] dependencies = []`). Ferramentas como `pytest`, `ruff` e `pyright` são usadas apenas no desenvolvimento do próprio `ai-harness` via `uv`.
 
 ---
+
+## O que mudou na v0.26.0
+
+- **Runtime unificado e sensores *fail-closed* ([ADR-0075](docs/adr/0075-unified-multi-provider-repo.md)):** promove o protocolo extensível `DialectAdapter` em `scripts/harness/dialect.py`, `[project].providers` em `scripts/harness/config.py`, proteção `try/except BaseException` *fail-closed* em `PreToolUse` (`scripts/harness/hook.py`), proteção nativa de `~/.claude/`, `$CLAUDE_CONFIG_DIR` e `.claude/{.mcp.json,mcp.json,mcp_config.json}` em `scripts/harness/guards.py`, e suporte nativo em `scripts/harness/payload.py`, `scripts/harness/check_tamper.py`, `scripts/harness/check_structure.py` e `scripts/harness/doctor.py`, preservando `0` edições em `scripts/harness/cli.py` ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)).
+- **Transição em 2 ondas (Onda 1 — v0.26.0):** este espelho permanece operacional durante a Onda 1 enquanto novos consumidores podem adotar diretamente o repositório unificado.
 
 ## O que mudou na v0.25.0
 
@@ -184,20 +189,24 @@ Para configurar qualquer repositório com **1 prompt** ao agente (usando `--reco
 python scripts\harness\cli.py init --recommend --target <caminho-do-projeto> --json
 ```
 
-### 1. Instalar o kit em um repositório (`cli.py init`)
+### 1. Instalar o kit em um repositório (`ai-harness init` / `cli.py init`)
 
-A partir de um clone deste repositório, simule primeiro com `--dry-run` e depois aplique com o perfil, packs e skills da stack do projeto:
+A partir de um clone deste repositório (ou via `uvx` apontando para o pacote empacotado `src/ai_harness/`), simule primeiro com `--dry-run` e depois aplique escolhendo o provedor (`--agent claude|claude|all|auto`), o perfil, os packs e as skills da stack:
 
 ```powershell
-# Simular sem gravar arquivos
-python scripts\harness\cli.py init --target <caminho-do-projeto> --profile 2 --packs python --dry-run
+# Simular sem gravar arquivos (multi-provedor: claude, claude, all ou auto)
+python scripts\harness\cli.py init --target <caminho-do-projeto> --agent all --profile 2 --packs python --dry-run
 
-# Instalar o kit + perfil + packs escolhidos (e skills avulsas opcionais)
-python scripts\harness\cli.py init --target <caminho-do-projeto> --profile 2 --packs python,web-bff --skills verify-app
+# Instalar via CLI empacotável (uvx) ou tools/install.py --agent
+ai-harness init --target <caminho-do-projeto> --agent claude --profile 2 --packs python,web-bff --skills verify-app
+python tools\install.py --agent claude --target <caminho-do-projeto> --profile 2 --packs python,web-bff --skills verify-app
 
 # Atualizar arquivos kit-owned preservando o config existente (e migrando legado para .harness/config.toml)
 python scripts\harness\cli.py init --target <caminho-do-projeto> --force
 ```
+
+> [!NOTE]
+> **Times mistos (`--agent all`):** pela política estrita de zero symlinks, as `4` regras `project-owned` (`product.md`, `tech.md`, `structure.md`, `anti-patterns.md`) são criadas tanto em `<alvo>/.claude/rules/` quanto em `<alvo>/.claude/rules/project/` e devem ser mantidas sincronizadas pelo time. Já o `CLAUDE.md` permanece como fonte única compartilhada (importado por `CLAUDE.md` via `@CLAUDE.md`) e o runtime fica em um único `<alvo>/.harness/`.
 
 O plano inteiro é calculado e validado antes da primeira escrita: pedido inválido ou conflito não grava nada. No destino (`<alvo>`), tudo fica consolidado sob `<alvo>/.harness/`, `<alvo>/.claude/` e `CLAUDE.md` (sem pastas `scripts/` ou `harness/` na raiz), dividido em três grupos:
 
@@ -205,7 +214,7 @@ O plano inteiro é calculado e validado antes da primeira escrita: pedido invál
 - **mesclado:** `<alvo>/.claude/settings.json` recebe apenas as entradas do kit (incluindo hooks de packs como `research-guard` e `terraform`); entradas de terceiros são preservadas, e `--force` substitui somente as entradas do kit.
 - **`project-owned`** (criados uma vez e nunca sobrescritos, nem com `--force`): `CLAUDE.md`, `<alvo>/.harness/config.toml` (migrado byte a byte de `harness.toml` legado se existir), `<alvo>/.claude/rules/{product,tech,structure,anti-patterns}.md`, `docs/adr/0000-template.md` (nos Perfis 2 e 3) e `<alvo>/docs/links.txt` (quando `research-guard` está selecionado). Sementes listadas em `[init] skip_templates` de `<alvo>/.harness/config.toml` são puladas.
 
-Depois do `init`, rode no repositório alvo `python .harness/runtime/doctor.py` para conferir versão, Core Bundle e packs, e `python .harness/runtime/verify.py` para executar os gates.
+Depois do `init`, rode no repositório alvo `python .harness/runtime/doctor.py` (ou `ai-harness doctor` com `cwd` no alvo; passar `--repo-root` ativa o modo externo da [ADR-0028](docs/adr/0028-openbot-phase2-external-mode-and-portability.md)) para conferir versão, Core Bundle e packs, e `python .harness/runtime/verify.py` para executar os gates.
 
 ### 2. (Opcional) Instalar o catálogo global em `~/.claude/`
 

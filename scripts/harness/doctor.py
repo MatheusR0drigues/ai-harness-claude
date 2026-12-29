@@ -31,6 +31,7 @@ from typing import cast
 
 import check_structure
 import config
+import dialect
 import verify
 
 import mcp_catalog  # isort: skip
@@ -38,7 +39,7 @@ from config import ConfigError, HarnessConfig
 from verify import RunResult
 
 REPO_ROOT = config.REPO_ROOT
-KIT_VERSION = "0.25.0"
+KIT_VERSION = "0.26.0"
 MIN_PYTHON = (3, 11)
 PROBE_TIMEOUT = 10
 HARNESS_TOOLS = frozenset({"ruff", "pyright", "pytest"})
@@ -86,6 +87,37 @@ def _layout_for_config(root: Path, target: Path | None = None) -> config.Layout:
     return config.detect_layout(root)
 
 
+def _active_providers(
+    root: Path,
+    cfg: HarnessConfig | None = None,
+    target: Path | None = None,
+) -> tuple[str, ...]:
+    if (root / "plugin" / "plugin.json").is_file():
+        return ("claude",)
+    if cfg is not None:
+        return dialect.detect_providers(root, configured=cfg.providers)
+    configured: list[str] = []
+    cfg_path = config.resolve_config_path(root) if target is None else target
+    if cfg_path.is_file():
+        try:
+            data = tomllib.loads(cfg_path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            data = {}
+        project = data.get("project")
+        raw_providers = (
+            cast(dict[str, object], project).get("providers") if isinstance(project, dict) else None
+        )
+        if isinstance(raw_providers, list):
+            for item in cast(list[object], raw_providers):
+                if isinstance(item, str) and item in dialect.DIALECTS and item not in configured:
+                    configured.append(item)
+    return dialect.detect_providers(root, configured=configured)
+
+
+def _check_name(base: str, provider: str, providers: Sequence[str]) -> str:
+    return base if len(providers) == 1 else f"{base}:{provider}"
+
+
 def _check_bundle_tree(
     rules_dir: Path,
     agents_dir: Path,
@@ -94,6 +126,7 @@ def _check_bundle_tree(
     *,
     cli_rel: str = "scripts/harness/cli.py",
     rules_label: str | None = None,
+    name: str = "core-bundle",
 ) -> Check:
     effective_rules_label = f"{label}rules/" if rules_label is None else rules_label
     missing: list[str] = []
@@ -108,21 +141,27 @@ def _check_bundle_tree(
             missing.append(f"{label}skills/{skill}/SKILL.md")
     if missing:
         return Check(
-            "core-bundle",
+            name,
             False,
             f"missing {len(missing)} Core Bundle file(s): {', '.join(missing)}",
             f"Run `python {cli_rel} init` (or `--force`) to restore the Core Bundle.",
         )
     return Check(
-        "core-bundle",
+        name,
         True,
         f"{len(CORE_RULES)} rules, {len(CORE_AGENTS)} agents, {len(CORE_SKILLS)} skills present",
     )
 
 
-def check_core_bundle(root: Path, *, external: bool = False) -> Check:
+def check_core_bundle(
+    root: Path,
+    *,
+    external: bool = False,
+    provider: str | None = None,
+    name: str = "core-bundle",
+) -> Check:
     if external:
-        return Check("core-bundle", True, "external mode (core bundle from harness root)")
+        return Check(name, True, "external mode (core bundle from harness root)")
     layout = config.detect_layout(root)
     cli_rel = (layout.runtime_rel / "cli.py").as_posix()
     if (root / "plugin" / "plugin.json").is_file():
@@ -132,15 +171,27 @@ def check_core_bundle(root: Path, *, external: bool = False) -> Check:
             root / "plugin" / "skills",
             "plugin/",
             cli_rel=cli_rel,
+            name=name,
         )
-    if layout == config.DOTDIR_LAYOUT:
+    active_provider = _active_providers(root)[0] if provider is None else provider
+    if active_provider == "claude":
+        if layout == config.DOTDIR_LAYOUT:
+            return _check_bundle_tree(
+                root / ".claude" / "rules" / "core",
+                root / ".claude" / "agents",
+                root / ".claude" / "skills",
+                ".claude/",
+                cli_rel=cli_rel,
+                rules_label=".claude/rules/core/",
+                name=name,
+            )
         return _check_bundle_tree(
-            root / ".claude" / "rules" / "core",
+            root / ".claude" / "rules",
             root / ".claude" / "agents",
             root / ".claude" / "skills",
             ".claude/",
             cli_rel=cli_rel,
-            rules_label=".claude/rules/core/",
+            name=name,
         )
     return _check_bundle_tree(
         root / ".claude" / "rules",
@@ -148,6 +199,7 @@ def check_core_bundle(root: Path, *, external: bool = False) -> Check:
         root / ".claude" / "skills",
         ".claude/",
         cli_rel=cli_rel,
+        name=name,
     )
 
 
@@ -184,29 +236,60 @@ def load_config(
     return cfg, Check("config", True, detail)
 
 
-def check_hooks_file(root: Path) -> Check:
+def check_hooks_file(
+    root: Path,
+    *,
+    provider: str | None = None,
+    name: str = "hooks",
+) -> Check:
+    active_provider = _active_providers(root)[0] if provider is None else provider
+    adapter = dialect.get_dialect(active_provider)
+    hooks_rel = adapter.hooks_rel
     layout = config.detect_layout(root)
     cli_rel = (layout.runtime_rel / "cli.py").as_posix()
     structure_rel = (layout.runtime_rel / "check_structure.py").as_posix()
-    path = root / HOOKS_FILE
-    hint = f"Restore {HOOKS_FILE} (`python {cli_rel} init`), then run `python {structure_rel}`."
+    path = root / hooks_rel
+    init_flag = ""
+    hint = (
+        f"Restore {hooks_rel} (`python {cli_rel} init{init_flag}`), "
+        f"then run `python {structure_rel}`."
+    )
     if not path.is_file():
-        return Check("hooks", False, f"{HOOKS_FILE} is missing", hint)
+        return Check(name, False, f"{hooks_rel} is missing", hint)
     try:
         data: object = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        return Check("hooks", False, f"{HOOKS_FILE} does not parse: {exc}", hint)
+        return Check(name, False, f"{hooks_rel} does not parse: {exc}", hint)
     if not isinstance(data, dict):
-        return Check("hooks", False, f"{HOOKS_FILE} must be a JSON object", hint)
-    groups = len(cast(dict[str, object], data))
-    return Check("hooks", True, f"{HOOKS_FILE} parses ({groups} group(s))")
+        return Check(name, False, f"{hooks_rel} must be a JSON object", hint)
+    mapping = cast(dict[str, object], data)
+    if active_provider == "claude":
+        if mapping.get("disableAllHooks") is True:
+            return Check(
+                name,
+                False,
+                f"{hooks_rel} sets disableAllHooks: true (all hooks disabled)",
+                hint,
+            )
+        hooks_obj = mapping.get("hooks")
+        if not isinstance(hooks_obj, dict):
+            return Check(name, False, f'{hooks_rel} must contain a "hooks" object', hint)
+        events = len(cast(dict[str, object], hooks_obj))
+        return Check(name, True, f"{hooks_rel} parses ({events} event(s))")
+    groups = len(mapping)
+    return Check(name, True, f"{hooks_rel} parses ({groups} group(s))")
 
 
-def check_local_agents(root: Path) -> Check:
-    collisions = check_structure.local_agent_collisions(root)
+def check_local_agents(
+    root: Path,
+    *,
+    providers: Sequence[str] | None = None,
+    name: str = "local-agents",
+) -> Check:
+    collisions = check_structure.local_agent_collisions(root, providers=providers)
     if not collisions:
         return Check(
-            "local-agents",
+            name,
             True,
             "no undeclared collisions with global or reserved agents",
         )
@@ -216,7 +299,7 @@ def check_local_agents(root: Path) -> Check:
         f"Declare allowed overrides in {cfg_rel} [agents].allow_override "
         "or rename colliding local agents."
     )
-    return Check("local-agents", False, detail, hint)
+    return Check(name, False, detail, hint)
 
 
 _SHA256_ENTRY_RE = re.compile(r"^([0-9a-f]{64})[ \t]+(.+)$")
@@ -447,6 +530,7 @@ def check_packs(
     *,
     harness_root: Path | None = None,
     external: bool = False,
+    providers: Sequence[str] | None = None,
 ) -> list[Check]:
     checks: list[Check] = []
     layout = config.detect_layout(root)
@@ -455,6 +539,7 @@ def check_packs(
     cfg_rel = layout.config_rel.as_posix()
     harness_layout = config.detect_layout(harness_root) if harness_root is not None else None
     is_canonical = (root / "plugin" / "plugin.json").is_file()
+    active_providers = _active_providers(root) if providers is None else tuple(providers)
     for name in packs:
         manifest = root / packs_rel / name / config.PACK_FILE
         hint = f"Run `python {cli_rel} init --packs {name}`."
@@ -469,17 +554,19 @@ def check_packs(
                     detail = str(exc)
                 else:
                     missing: list[str] = []
-                    if layout == config.DOTDIR_LAYOUT:
-                        for rule in pack.rules:
-                            rule_name = Path(rule).name
-                            if not (root / ".claude" / "rules" / "packs" / rule_name).is_file():
-                                missing.append(f".claude/rules/packs/{rule_name}")
-                    for skill in pack.skills:
-                        if not (root / ".claude" / "skills" / skill / "SKILL.md").is_file():
-                            missing.append(f".claude/skills/{skill}/SKILL.md")
-                    for agent in pack.agents:
-                        if not (root / ".claude" / "agents" / f"{agent}.md").is_file():
-                            missing.append(f".claude/agents/{agent}.md")
+                    for prov in active_providers:
+                        agent_root = dialect.get_dialect(prov).agent_dir
+                        if prov == "claude" and layout == config.DOTDIR_LAYOUT:
+                            for rule in pack.rules:
+                                rule_name = Path(rule).name
+                                if not (root / ".claude" / "rules" / "packs" / rule_name).is_file():
+                                    missing.append(f".claude/rules/packs/{rule_name}")
+                        for skill in pack.skills:
+                            if not (root / agent_root / "skills" / skill / "SKILL.md").is_file():
+                                missing.append(f"{agent_root}/skills/{skill}/SKILL.md")
+                        for agent in pack.agents:
+                            if not (root / agent_root / "agents" / f"{agent}.md").is_file():
+                                missing.append(f"{agent_root}/agents/{agent}.md")
                     if missing:
                         installed = False
                         detail = f"missing pack item(s): {', '.join(missing)}"
@@ -545,17 +632,19 @@ def check_selected_skills(
     target: Path,
     *,
     external: bool = False,
+    provider: str | None = None,
+    name: str = "selected-skills",
 ) -> Check:
     """Verify skills declared by [project].profile and [skills].enabled (with requires_skills)."""
     if external:
-        return Check("selected-skills", True, "external mode (selected skills from harness root)")
+        return Check(name, True, "external mode (selected skills from harness root)")
     if (root / "plugin" / "plugin.json").is_file():
-        return Check("selected-skills", True, "canonical plugin repository")
+        return Check(name, True, "canonical plugin repository")
     profile, skills = (
         (cfg.profile, cfg.skills) if cfg is not None else _lenient_profile_and_skills(target)
     )
     if profile is None and not skills:
-        return Check("selected-skills", True, "no profile or extra skills configured")
+        return Check(name, True, "no profile or extra skills configured")
 
     layout = config.detect_layout(root)
     cli_rel = (layout.runtime_rel / "cli.py").as_posix()
@@ -566,7 +655,7 @@ def check_selected_skills(
             cat = config.load_catalog(root, layout=layout)
         except ConfigError as exc:
             return Check(
-                "selected-skills",
+                name,
                 False,
                 str(exc),
                 f"Restore {catalog_rel} (`python {cli_rel} init --force`).",
@@ -595,7 +684,10 @@ def check_selected_skills(
         seed_skills.extend(skills)
         expected = list(dict.fromkeys(seed_skills))
 
-    agent_root = ".claude" if HOOKS_FILE.startswith(".claude/") else ".agents"
+    active_provider = (
+        _active_providers(root, cfg=cfg, target=target)[0] if provider is None else provider
+    )
+    agent_root = dialect.get_dialect(active_provider).agent_dir
     missing = [
         f"{agent_root}/skills/{slug}/SKILL.md"
         for slug in expected
@@ -603,12 +695,12 @@ def check_selected_skills(
     ]
     if missing:
         return Check(
-            "selected-skills",
+            name,
             False,
             f"missing selected skill(s): {', '.join(missing)}",
             f"Run `python {cli_rel} init --force` to restore selected skills.",
         )
-    return Check("selected-skills", True, f"{len(expected)} selected skill(s) present")
+    return Check(name, True, f"{len(expected)} selected skill(s) present")
 
 
 def _probe(name: str, command: Sequence[str], runner: Runner) -> Check:
@@ -751,24 +843,32 @@ def run_checks(
     target = config.resolve_config_path(root) if config_path is None else config_path
     harness_fallback = REPO_ROOT if external else None
     cfg, config_check = load_config(target, harness_root=harness_fallback)
-    hooks_check = (
-        Check("hooks", True, "external mode (no local hooks required)")
-        if external
-        else check_hooks_file(root)
-    )
-    checks = [
+    providers = _active_providers(root, cfg=cfg, target=target)
+    checks: list[Check] = [
         check_version(),
         check_python(version, executable),
         config_check,
-        hooks_check,
-        check_core_bundle(root, external=external),
-        check_local_agents(root),
     ]
-    if not external and (root / ".claude" / "rules").is_dir():
-        rule_errors = check_structure.check_rules(root)
+    if external:
+        checks.append(Check("hooks", True, "external mode (no local hooks required)"))
+        checks.append(check_core_bundle(root, external=True))
+    else:
+        for prov in providers:
+            checks.append(
+                check_hooks_file(root, provider=prov, name=_check_name("hooks", prov, providers))
+            )
+        for prov in providers:
+            checks.append(
+                check_core_bundle(
+                    root, provider=prov, name=_check_name("core-bundle", prov, providers)
+                )
+            )
+    checks.append(check_local_agents(root, providers=providers))
+    if not external and "claude" in providers and (root / ".claude" / "rules").is_dir():
+        rule_errors = check_structure.check_claude_rules(root)
         checks.append(
             Check(
-                "rules",
+                _check_name("rules", "claude", providers),
                 not rule_errors,
                 "valid .claude/rules/ tree" if not rule_errors else "; ".join(rule_errors[:3]),
                 "" if not rule_errors else "Fix invalid frontmatter or size in .claude/rules/.",
@@ -779,6 +879,7 @@ def run_checks(
         cfg.packs if cfg is not None else enabled_packs(target),
         harness_root=harness_fallback,
         external=external,
+        providers=providers,
     )
     profile, selected_skills = (
         (cfg.profile, cfg.skills) if cfg is not None else _lenient_profile_and_skills(target)
@@ -788,7 +889,17 @@ def run_checks(
         and not (root / "plugin" / "plugin.json").is_file()
         and (profile is not None or selected_skills)
     ):
-        checks.append(check_selected_skills(root, cfg, target, external=external))
+        for prov in providers:
+            checks.append(
+                check_selected_skills(
+                    root,
+                    cfg,
+                    target,
+                    external=external,
+                    provider=prov,
+                    name=_check_name("selected-skills", prov, providers),
+                )
+            )
     if cfg is not None:
         if cfg.ecosystem.role:
             checks.append(check_ecosystem(root, cfg))

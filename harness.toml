@@ -17,6 +17,7 @@ exempt_paths = []
 
 [code_risks]
 include = [
+    "src/**",
     "scripts/**",
     "harness/packs/**",
 ]
@@ -24,6 +25,7 @@ exempt_paths = []
 
 [comments]
 include = [
+    "src/**",
     "scripts/**",
     "harness/packs/**",
     "tests/**",

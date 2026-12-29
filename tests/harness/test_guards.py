@@ -2801,3 +2801,155 @@ def test_safe_secret_settings_caches_by_mtime_size_and_invalidates_on_change(
     recovered = guards._safe_secret_settings(cfg_path)  # pyright: ignore[reportPrivateUsage]  # Req 3.6: test cache directly
     assert recovered[2] == ("SAFE_ONE", "SAFE_TWO_LONGER")
     assert calls == 5
+
+
+def test_claude_write_tool_validates_protected_python_syntax(tmp_path: Path) -> None:
+    assert "Write" in guards.FULL_WRITE_TOOLS
+    target = str(tmp_path / ".harness" / "runtime" / "guards.py")
+    bad_py = Event(
+        agent="claude",
+        event="pre",
+        tool="Write",
+        kind="write",
+        paths=(target,),
+        content="def broken(:\n",
+        cwd=str(tmp_path),
+    )
+    reason = guards.harness_integrity(bad_py, root=tmp_path, state_dir=tmp_path / ".state")
+    assert reason is not None
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    [
+        ".mcp.json",
+        ".claude/.mcp.json",
+        ".claude/mcp.json",
+        ".claude/mcp_config.json",
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".claude/rules/core/security.md",
+        ".claude/rules/packs/python.md",
+    ],
+)
+def test_privileged_config_blocks_claude_and_root_mcp_targets(
+    tmp_path: Path, rel_path: str
+) -> None:
+    target = str(tmp_path / rel_path)
+    ev = Event(
+        agent="claude",
+        event="pre",
+        tool="Write",
+        kind="write",
+        paths=(target,),
+        content="{}",
+        cwd=str(tmp_path),
+    )
+    assert guards.privileged_config(ev, root=tmp_path) is not None
+
+
+def test_privileged_config_blocks_home_claude_and_claude_config_dir(
+    fake_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    custom_cfg = tmp_path / "custom-claude-cfg"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(custom_cfg))
+
+    blocked_writes = (
+        "~/.claude/settings.json",
+        "~/.claude/CLAUDE.md",
+        str(fake_home / ".claude" / "settings.local.json"),
+        str(custom_cfg / "settings.json"),
+        "$CLAUDE_CONFIG_DIR/settings.json",
+    )
+    for target in blocked_writes:
+        ev = Event(
+            agent="claude",
+            event="pre",
+            tool="Write",
+            kind="write",
+            paths=(target,),
+            content="{}",
+            cwd=str(tmp_path),
+        )
+        assert guards.privileged_config(ev, root=tmp_path) is not None, f"expected block: {target}"
+
+    allowed_writes = (
+        "~/.claude/projects/repo-a/memory/MEMORY.md",
+        "~/.claude/plans/plan-1.md",
+        "~/.claude/worktrees/wt-1/src/app.py",
+        "~/.claude/todos/t1.json",
+        "~/.claude/tasks/t1.json",
+        str(custom_cfg / "projects" / "repo-a" / "MEMORY.md"),
+        str(tmp_path / ".claude" / "worktrees" / "wt-1" / "src" / "app.py"),
+    )
+    for target in allowed_writes:
+        ev = Event(
+            agent="claude",
+            event="pre",
+            tool="Write",
+            kind="write",
+            paths=(target,),
+            content="x",
+            cwd=str(tmp_path),
+        )
+        assert guards.privileged_config(ev, root=tmp_path) is None, f"unexpected block: {target}"
+
+    for cmd in (
+        "echo '{}' > .mcp.json",
+        "echo '{}' > .claude/.mcp.json",
+        "echo '{}' > $CLAUDE_CONFIG_DIR/settings.json",
+        "rm -rf $CLAUDE_CONFIG_DIR",
+        "rm ~/.claude/settings.json",
+        'find . -name ".mcp.json" -delete',
+        'find .claude -name ".mcp.json" -delete',
+    ):
+        ev = Event(
+            agent="claude",
+            event="pre",
+            tool="Bash",
+            kind="shell",
+            command=cmd,
+            cwd=str(tmp_path),
+        )
+        assert guards.privileged_config(ev, root=tmp_path) is not None, f"expected block: {cmd}"
+
+
+def test_privileged_config_blocks_claude_operational_dir_traversal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    for target in (
+        "$CLAUDE_CONFIG_DIR/plans/../CLAUDE.md",
+        "$CLAUDE_CONFIG_DIR/plans/../settings.json",
+        "$CLAUDE_CONFIG_DIR/projects\\..\\settings.json",
+        "~/.claude/plans/../settings.json",
+    ):
+        write_ev = Event(
+            agent="claude",
+            event="pre",
+            tool="Write",
+            kind="write",
+            paths=(target,),
+            content="x",
+            cwd=str(tmp_path),
+        )
+        assert guards.privileged_config(write_ev, root=tmp_path) is not None, (
+            f"expected Write traversal block: {target}"
+        )
+
+    for cmd in (
+        "echo x > $CLAUDE_CONFIG_DIR/plans/../CLAUDE.md",
+        "echo '{}' > $CLAUDE_CONFIG_DIR/plans/../settings.json",
+        "echo '{}' > ~/.claude/projects/../settings.json",
+    ):
+        bash_ev = Event(
+            agent="claude",
+            event="pre",
+            tool="Bash",
+            kind="shell",
+            command=cmd,
+            cwd=str(tmp_path),
+        )
+        assert guards.privileged_config(bash_ev, root=tmp_path) is not None, (
+            f"expected Bash traversal block: {cmd}"
+        )

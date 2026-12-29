@@ -697,3 +697,20 @@ def test_recommend_databricks_coexists_with_data_engineering_and_data_contracts(
     assert len(rec.skills) == len(set(rec.skills))
     for pack_name in ("databricks", "data-engineering", "data-contracts"):
         assert rec.reasons.get(pack_name)
+
+
+def test_recommend_ignores_harness_runtime_python_files(tmp_path: Path) -> None:
+    target = make_target(tmp_path, "node-with-harness")
+    write_files(
+        target,
+        {
+            "package.json": '{"name": "web-app"}\n',
+            ".harness/runtime/verify.py": "# runtime\n",
+            ".harness/packs/research-guard/scripts/research_guard.py": "# pack\n",
+        },
+    )
+
+    rec = catalog.inspect_target(REPO_ROOT, target)
+
+    assert "node" in rec.packs
+    assert "python" not in rec.packs

@@ -54,7 +54,7 @@ def _write_healthy_repo(root: Path, *, copy_catalog: bool = True) -> Path:
     write_core(root)
     (root / ".venv").mkdir(parents=True, exist_ok=True)
     (root / ".claude").mkdir(parents=True, exist_ok=True)
-    (root / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
+    (root / ".claude" / "settings.json").write_text('{"hooks": {}}', encoding="utf-8")
     _write_core_bundle(root)
     if copy_catalog:
         dest = root / "harness" / "mcp-catalog.toml"

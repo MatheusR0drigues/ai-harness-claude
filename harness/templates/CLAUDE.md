@@ -1,7 +1,7 @@
 # CLAUDE.md
 
-Contrato operacional autossuficiente para agentes de engenharia no **Claude Code** neste repositório.
-Este arquivo é um mapa enxuto (mantenha em até 150 linhas; limite rígido de 200). Detalhes vivem no Core Bundle local e nos packs em `.claude/rules/`, `.claude/agents/` e `.claude/skills/`.
+Contrato operacional autossuficiente e neutro para agentes de engenharia (**Claude Code** e **Claude Code**, inclusive times mistos via `--agent all`) neste repositório. Em consumidores Claude Code, `CLAUDE.md` importa diretamente este arquivo via `@CLAUDE.md`.
+Este arquivo é um mapa enxuto (mantenha em até 150 linhas; limite rígido de 200). Detalhes vivem no Core Bundle local e nos packs em `.claude/rules/`, `.claude/agents/` e `.claude/skills/` (ou na pasta equivalente do provedor Claude Code quando habilitado via `--agent`).
 
 ## Projeto
 

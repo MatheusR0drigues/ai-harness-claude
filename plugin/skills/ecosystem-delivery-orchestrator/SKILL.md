@@ -9,6 +9,7 @@ Coordena a entrega de mudanças aprovadas entre múltiplos repositórios em lote
 
 - **Protocolo de despacho e paralelismo entre plataformas:** [Orquestração por Plataforma](references/platform-orchestration.md)
 - **Rollout topológico, Terraform Plan/Apply, travas e limpeza:** [Segurança de Rollout e Cloud](references/rollout-and-cloud-safety.md)
+- **Compatibilidade multi-provedor:** os repositórios consumidores operam com `claude`, `claude` ou ambos via `--agent claude|claude|all|auto` no setup do harness local, preservando os mesmos gates e contratos de revisão.
 
 ## 1. Pré-Condição e Plano Determinístico (`batch-plan`)
 

@@ -9,8 +9,9 @@ O código do harness permanece genérico; o projeto é especializado editando da
 
 ## Modelo Único Standalone (Core Bundle + Packs)
 
-O `cli.py init` opera em modo único **100% standalone**, projetando o kit localmente no repositório alvo **sem exigir plugin global pré-instalado** em `~/.claude/`:
+O `cli.py init` (também disponível via `ai-harness init` e `tools/install.py --agent`) opera em modo único **100% standalone**, projetando o kit localmente no repositório alvo em um único `.harness/` **sem exigir plugin global pré-instalado** em `~/.claude/` ou `~/.claude/`:
 
+- **Provedores (`--agent claude|claude|all|auto`):** selecione `claude` (projeta `.claude/`), `claude` (projeta `.claude/` e ponte `CLAUDE.md` importando `@CLAUDE.md`), `all` (times mistos com `.claude/` e `.claude/` compartilhando um único `.harness/` e `CLAUDE.md`) ou `auto` (detecta `[project].providers` ou diretórios já existentes).
 - **Core Bundle (`kit-owned` em todo repositório):** `4` regras universais (`.claude/rules/{security,ai-security,behavior,testing}.md`), `5` subagentes core (`.claude/agents/{researcher,planner,implementer,code-reviewer,security-auditor}.md`) e `6` skills de workflow (`.claude/skills/{spec-fast-track,spec-driven,review,fix-bug,write-tests,git-worktree-flow}/`).
 - **Packs declarativos:** além de regras, gates e hooks, cada pack selecionado em `--packs` projeta suas regras e `skills` declarados em `pack.toml` (e eventuais `agents` de packs customizados), com deduplicação automática de skills compartilhadas.
 
@@ -71,8 +72,9 @@ Nem todo repositório precisa da mesma burocracia. Avalie **4 sinais objetivos**
 2. **Simular a instalação (`cli.py init --dry-run`).** Confirme com o humano o caminho do clone do `ai-harness` e do repositório alvo e rode:
 
    ```bash
-   python <ai-harness>/scripts/harness/cli.py init --target <repo> --packs <lista> --dry-run
-   python <ai-harness>/scripts/harness/cli.py init --target <repo> --profile <1|2|3> --packs <lista> --skills <lista> --dry-run
+   python <ai-harness>/scripts/harness/cli.py init --target <repo> --agent claude|claude|all|auto --packs <lista> --dry-run
+   ai-harness init --target <repo> --agent all --profile <1|2|3> --packs <lista> --skills <lista> --dry-run
+   python <ai-harness>/tools/install.py --target <repo> --agent <claude|claude|all|auto> --dry-run
    ```
 
    `<lista>` em `--packs` é separada por vírgulas entre os `16` packs disponíveis (por exemplo `python,web-bff`); omita `--packs` e `--skills` se nenhum item adicional se aplicar (o Core Bundle standalone de `4` regras, `5` agentes e `6` skills é projetado mesmo sem packs). Em repositórios existentes com `.harness/config.toml` (ou `harness.toml` legado, migrado automaticamente para `.harness/config.toml`), omitir `--profile`, `--packs` ou `--skills` preserva o arquivo existente; use `--sync-config` apenas quando quiser atualizar `.harness/config.toml` mantendo comentários. Mostre ao humano o plano de arquivos que serão gravados. Quando o Sinal de harness próprio está presente, execute o roteiro de [adocao.md](resources/adocao.md) antes do `init` sem `--dry-run`, nas fases Inventário, Decisões, Aplicação e Verificação.

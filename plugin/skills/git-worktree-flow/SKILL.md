@@ -45,7 +45,7 @@ Define o ciclo padrão para qualquer alteração de código ou documentação no
   ```
   Se o contador à esquerda (commits em `origin/main` ausentes em `HEAD`) for maior que `0`, integre `origin/main` na branch de feature (`git rebase origin/main` ou `git merge origin/main`) e reexecute `verify` antes de pedir abertura do PR.
 - No fim da demanda, após `verify` completo verde (e `review` / `security-auditor` com `VEREDITO: PASS` em Tier 2):
-  1. Em **Claude Code / Claude Code**, o hook `PreToolUse` (`pr_confirmation`) solicita confirmação interativa (`force_ask` / `ask`) ao tentar abrir o PR.
+  1. Em **Claude Code / Claude Code** (configurados via `--agent claude|claude|all|auto`), o hook `PreToolUse` (`pr_confirmation`, *fail-closed* em ambos os provedores) solicita confirmação interativa (`force_ask` / `ask`) ao tentar abrir o PR.
   2. Em ambientes sem CLI `gh` nem GitHub MCP, execute `pr_via_rest_api.py --request-approval` e aguarde aprovação explícita antes de executar com `--approved-by` e `--approval-ref`.
   3. Apresente sempre: resumo objetivo, lista de commits, saída real de `verify` e veredito da revisão.
 

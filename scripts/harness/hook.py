@@ -106,25 +106,30 @@ class Response:
     stderr: str = ""
 
 
-def block(reason: str) -> Response:
-    """Claude PreToolUse deny contract (exit code 2 and stderr)."""
+def block(reason: str, *, agent: str = "claude") -> Response:
+    """Claude Code deny contract (exit code 2 and stderr, fail closed)."""
+    del agent
     return Response(2, stderr=reason)
+    return Response(0, json.dumps({"decision": "deny", "reason": reason}))
 
 
-def ask(reason: str) -> Response:
-    """Claude PreToolUse ask contract (exit code 0 with hookSpecificOutput)."""
-    return Response(
-        0,
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "ask",
-                    "permissionDecisionReason": reason,
+def ask(reason: str, *, agent: str = "claude") -> Response:
+    """Claude Code confirmation contract for gated actions such as PR creation."""
+    del agent
+    if True:
+        return Response(
+            0,
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "ask",
+                        "permissionDecisionReason": reason,
+                    }
                 }
-            }
-        ),
-    )
+            ),
+        )
+    return Response(0, json.dumps({"decision": "force_ask", "reason": reason}))
 
 
 def handle_pre(
@@ -140,17 +145,17 @@ def handle_pre(
         try:
             reason = guard(event)
         except Exception as exc:  # fail closed: a broken guard must not let the call through
-            return block(f"BLOCKED by harness: guard `{name}` failed ({exc}).")
+            return block(f"BLOCKED by harness: guard `{name}` failed ({exc}).", agent=event.agent)
         if reason:
-            return block(f"BLOCKED by harness ({name}): {reason}")
+            return block(f"BLOCKED by harness ({name}): {reason}", agent=event.agent)
     for guard in effective_confirm:
         name = getattr(guard, "__name__", "guard")
         try:
             reason = guard(event)
         except Exception as exc:  # fail closed: a broken confirm guard must not allow through
-            return block(f"BLOCKED by harness: guard `{name}` failed ({exc}).")
+            return block(f"BLOCKED by harness: guard `{name}` failed ({exc}).", agent=event.agent)
         if reason:
-            return ask(f"CONFIRMATION required ({name}): {reason}")
+            return ask(f"CONFIRMATION required ({name}): {reason}", agent=event.agent)
     return Response(0)
 
 
@@ -519,6 +524,8 @@ _PASSTHROUGH_WRAPPERS = frozenset({"timeout", "time", "env", "nice", "command", 
 
 
 def _is_denied(resp: Response) -> bool:
+    if resp.code == 2:
+        return True
     if not resp.stdout:
         return False
     try:
@@ -751,24 +758,29 @@ def handle_stop(
     has_changes_fn: HasChangesFn = default_has_changes,
     session_mutated: bool = True,
 ) -> Response:
+    is_claude = event.agent == "claude"
     counter = _counter_file(state_dir, event.session_id)
-    if event.continuation_active is False and event.fully_idle:
+    if is_claude and event.continuation_active is False and event.fully_idle:
         _write_count(counter, 0)
     tamper_reason = tamper_fn()
     if tamper_reason:
         _write_count(counter, 0)
-        return Response(0, stderr=tamper_reason)
+        if is_claude:
+            return Response(0, stderr=tamper_reason)
+        return Response(
+            0, json.dumps({"decision": "stop", "reason": tamper_reason}), stderr=tamper_reason
+        )
     if event.termination_reason in TERMINAL_REASONS:
         _write_count(counter, 0)
-        return Response(0)
+        return Response(0) if is_claude else Response(0, json.dumps({"decision": "stop"}))
     if not event.fully_idle:
-        return Response(0)
+        return Response(0) if is_claude else Response(0, json.dumps({"decision": "stop"}))
     if not session_mutated:
         _write_count(counter, 0)
-        return Response(0)
+        return Response(0) if is_claude else Response(0, json.dumps({"decision": "stop"}))
     if not has_changes_fn():
         _write_count(counter, 0)
-        return Response(0)
+        return Response(0) if is_claude else Response(0, json.dumps({"decision": "stop"}))
 
     count = _read_count(counter)
     ok, report = verify_fn()
@@ -776,18 +788,25 @@ def handle_stop(
         _write_count(counter, 0)
         if event.session_id:
             _clear_flag(_flag_file(state_dir, "mutated", event.session_id))
-        return Response(0)
+        return Response(0) if is_claude else Response(0, json.dumps({"decision": "stop"}))
 
     max_attempts = 1 if report.startswith("HARNESS CONFIG INVALID:") else MAX_CONTINUATIONS
     count += 1
     if count > max_attempts:
+        # Keep count above cap until verify passes so IDE runs never restart the cycle forever.
         _write_count(counter, count)
+        if is_claude:
+            message = (
+                f"Harness: `verify --fast` still fails; gave up after {max_attempts} automatic "
+                f"attempts (continuation limit reached). Report the failure to the human instead "
+                f"of claiming done.\n{report}"
+            )
+            return Response(0, stderr=message)
         message = (
             f"Harness: `verify --fast` still fails; gave up after {max_attempts} automatic "
-            f"attempts (continuation limit reached). Report the failure to the human instead of "
-            f"claiming done.\n{report}"
+            f"attempts. Report the failure to the human instead of claiming done.\n{report}"
         )
-        return Response(0, stderr=message)
+        return Response(0, json.dumps({"decision": "stop", "reason": message}), message)
 
     _write_count(counter, count)
     reason = (
@@ -795,11 +814,14 @@ def handle_stop(
         f"{max_attempts}). Fix the cause shown below before finishing; do not weaken gates "
         f"or tests.\n{report}"
     )
-    return Response(0, json.dumps({"decision": "block", "reason": reason}))
+    decision = "block" if is_claude else "continue"
+    return Response(0, json.dumps({"decision": decision, "reason": reason}))
 
 
-def handle_post(_event: Event) -> Response:
-    return Response(0)
+def handle_post(event: Event) -> Response:
+    if event.agent == "claude":
+        return Response(0)
+    return Response(0, "{}")
 
 
 def handle_invocation(_event: Event) -> Response:
@@ -930,11 +952,16 @@ def default_config_notice(config_path: Path | None = None, root: Path | None = N
     return "\n\n".join(notices) or None
 
 
-def handle_session_start(_event: Event, notice_fn: NoticeFn = default_config_notice) -> Response:
+def handle_session_start(event: Event, notice_fn: NoticeFn = default_config_notice) -> Response:
     message = notice_fn()
+    if event.agent == "claude":
+        if not message:
+            return Response(0)
+        return Response(0, stdout=message + "\n")
     if not message:
-        return Response(0)
-    return Response(0, stdout=message + "\n")
+        return Response(0, "{}")
+    body = {"injectSteps": [{"systemMessage": {"systemMessage": message}}]}
+    return Response(0, json.dumps(body))
 
 
 def run(
@@ -955,14 +982,25 @@ def run(
     except RecursionError:
         exc = PayloadError("payload is nested too deeply to inspect")
         if event_name == "pre":
-            return block(f"BLOCKED: harness could not read the hook payload ({exc}).")
+            return block(
+                f"BLOCKED: harness could not read the hook payload ({exc}).",
+                agent=agent,
+            )
         return Response(1, stderr=f"WARNING: harness hook skipped ({exc}).")
     except PayloadError as exc:
         if event_name == "pre":
             return block(
-                f"BLOCKED: harness could not read the hook payload ({exc}). {UNREADABLE_HINT}"
+                f"BLOCKED: harness could not read the hook payload ({exc}). {UNREADABLE_HINT}",
+                agent=agent,
             )
         return Response(1, stderr=f"WARNING: harness hook skipped ({exc}).")
+    except BaseException as exc:
+        if event_name == "pre":
+            return block(
+                f"BLOCKED: internal harness error ({type(exc).__name__}).",
+                agent=agent,
+            )
+        raise
 
     if event.event == "post":
         try:
@@ -973,17 +1011,25 @@ def run(
             )
         return handle_post(event)
     if event.event == "pre":
-        guards_mod = _guards()
-        active_guards = cast(Sequence[Guard], guards_mod.ALL) if guards_seq is None else guards_seq
-        effective_confirm = (
-            cast(Sequence[Guard], guards_mod.CONFIRM)
-            if confirm_guards_seq is None
-            else confirm_guards_seq
-        )
-        resp = handle_pre(event, active_guards, effective_confirm)
-        if event.session_id and not _is_denied(resp) and _event_can_mutate(event):
-            _touch_flag(_flag_file(state_dir, "mutated", event.session_id))
-        return resp
+        try:
+            guards_mod = _guards()
+            active_guards = (
+                cast(Sequence[Guard], guards_mod.ALL) if guards_seq is None else guards_seq
+            )
+            effective_confirm = (
+                cast(Sequence[Guard], guards_mod.CONFIRM)
+                if confirm_guards_seq is None
+                else confirm_guards_seq
+            )
+            resp = handle_pre(event, active_guards, effective_confirm)
+            if event.session_id and not _is_denied(resp) and _event_can_mutate(event):
+                _touch_flag(_flag_file(state_dir, "mutated", event.session_id))
+            return resp
+        except BaseException as exc:
+            return block(
+                f"BLOCKED: internal harness error ({type(exc).__name__}).",
+                agent=event.agent,
+            )
     if event.event == "stop":
         effective_has_changes = has_changes_fn
         if has_changes_fn is default_has_changes and event.cwd and Path(event.cwd).is_dir():

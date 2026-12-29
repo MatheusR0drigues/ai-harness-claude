@@ -250,8 +250,64 @@ def _workspace(data: dict[str, object]) -> Path | None:
     return path if path.is_dir() else None
 
 
+def _cwd_dir(data: dict[str, object]) -> Path | None:
+    raw_cwd = data.get("cwd")
+    if isinstance(raw_cwd, str) and raw_cwd:
+        path = Path(raw_cwd)
+        return path if path.is_dir() else None
+    return None
+
+
 def _unreadable(problem: str) -> Decision:
     return Decision("deny", f"BLOCKED: {problem}. {HOW_TO_ASK}")
+
+
+def _parse_agent_arg(argv: Sequence[str] | None) -> str | None:
+    if not argv:
+        return None
+    args = list(argv)
+    if "--agent" in args:
+        idx = args.index("--agent")
+        value = args[idx + 1] if idx + 1 < len(args) else ""
+        return value if value in ("antigravity", "claude") else "unknown"
+    for tok in args:
+        if tok.startswith("--agent="):
+            value = tok.split("=", 1)[1]
+            return value if value in ("antigravity", "claude") else "unknown"
+    return None
+
+
+def _infer_agent(raw: str) -> str:
+    try:
+        loaded: object = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError):
+        return "claude"
+    if isinstance(loaded, dict):
+        data = cast(dict[str, object], loaded)
+        if "toolCall" in data:
+            return "antigravity"
+    return "claude"
+
+
+def _emit_decision(decision: Decision, agent: str) -> int:
+    if agent == "claude":
+        if decision.action == "ask":
+            print(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PreToolUse",
+                            "permissionDecision": "ask",
+                            "permissionDecisionReason": decision.reason,
+                        }
+                    }
+                )
+            )
+            return 0
+        sys.stderr.write(decision.reason + "\n")
+        return 2
+    print(decision.render())
+    return 0
 
 
 def evaluate(raw: str, root: Path | None = None) -> Decision | None:
@@ -273,7 +329,7 @@ def evaluate(raw: str, root: Path | None = None) -> Decision | None:
     if not isinstance(raw_args, dict):
         return _unreadable(f"unreadable arguments for {name}")
     args = cast(dict[str, object], raw_args)
-    repo = root or _workspace(data) or find_root()
+    repo = root or _workspace(data) or find_root(_cwd_dir(data))
     return decide(name, args, load_allowlist(repo))
 
 
@@ -290,18 +346,23 @@ def main(
     *,
     stdin: str | None = None,
 ) -> int:
-    """Hook entry point; `argv` is accepted for interface parity and ignored."""
-    del argv
+    """Hook entry point supporting `--agent antigravity|claude` (or payload inference)."""
+    effective_argv = sys.argv[1:] if argv is None else argv
+    explicit_agent = _parse_agent_arg(effective_argv)
+    if explicit_agent == "unknown":
+        return _emit_decision(Decision("deny", f"BLOCKED: unknown agent. {HOW_TO_ASK}"), "claude")
+    agent = explicit_agent or "claude"
     try:
         raw = _read_stdin() if stdin is None else stdin
+        if explicit_agent is None:
+            agent = _infer_agent(raw)
         decision = evaluate(raw, root)
-    except Exception as exc:  # fail closed: any unexpected error denies the call
+    except BaseException as exc:  # fail closed: any unexpected error denies the call
         decision = Decision("deny", f"BLOCKED: research guard failed ({type(exc).__name__}).")
     if decision is not None:
-        sys.stderr.write(decision.reason + "\n")
-        return 2
+        return _emit_decision(decision, agent)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

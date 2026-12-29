@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tomllib
 from collections.abc import Callable, Sequence
@@ -1483,8 +1484,9 @@ def test_collect_suppressions_skips_unsafe_unicode_and_backslash_paths(tmp_path:
     unsafe_names = [
         "src/bidi_\u202e_evil.py",
         "src/zwsp_\u200b_evil.py",
-        "src/back\\slash.py",
     ]
+    if os.sep != "\\":
+        unsafe_names.append("src/back\\slash.py")
     created_unsafe: list[str] = []
     for rel in unsafe_names:
         try:
@@ -1614,6 +1616,7 @@ def test_gardening_activity_merge_commit_after_branch_deletion_counts_diff(
 def test_load_project_config_rejects_symlink_escaping_repo_root(
     tmp_path: Path,
     rel_cfg: str,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Config symlink escaping repo_root fails closed with HealthMetricsError / exit 2."""
@@ -1624,7 +1627,22 @@ def test_load_project_config_rejects_symlink_escaping_repo_root(
 
     link = repo / rel_cfg
     link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(outside)
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        link.write_text('[project]\nname = "outside"\n', encoding="utf-8")
+        orig_is_symlink = Path.is_symlink
+        orig_resolve = Path.resolve
+        outside_resolved = orig_resolve(outside)
+
+        def fake_is_symlink(self: Path) -> bool:
+            return self == link or orig_is_symlink(self)
+
+        def fake_resolve(self: Path, strict: bool = False) -> Path:
+            return outside_resolved if self == link else orig_resolve(self, strict=strict)
+
+        monkeypatch.setattr(Path, "is_symlink", fake_is_symlink)
+        monkeypatch.setattr(Path, "resolve", fake_resolve)
 
     with pytest.raises(health_metrics.HealthMetricsError, match="config"):
         health_metrics.load_project_config(repo)

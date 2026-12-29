@@ -1,6 +1,6 @@
 [project]
 name = "ai-harness"
-version = "0.25.0"
+version = "0.26.0"
 description = "Claude Code engineering harness (derived from ai-harness)"
 requires-python = ">=3.11"
 dependencies = []
@@ -12,9 +12,6 @@ dev = [
     "pytest==9.1.1",
     "ruff==0.16.10",
 ]
-
-[tool.uv]
-package = false
 
 [tool.ruff]
 line-length = 100

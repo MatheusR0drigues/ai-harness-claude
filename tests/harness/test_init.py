@@ -604,11 +604,13 @@ def test_init_preserves_adr0016_layers(tmp_path: Path) -> None:
             is None
         )
 
-    testing_meta = check_structure.parse_front_matter(
-        (target / ".claude" / "rules" / "core" / "testing.md").read_text(encoding="utf-8")
+    testing_text = (target / ".claude" / "rules" / "core" / "testing.md").read_text(
+        encoding="utf-8"
     )
+    testing_meta = check_structure.parse_front_matter(testing_text)
     assert testing_meta is not None
-    assert isinstance(testing_meta.get("paths"), list) and testing_meta["paths"]
+    assert "paths" in testing_meta
+    assert [ln.strip()[2:].strip() for ln in testing_text.splitlines() if ln.startswith("  - ")]
 
     for skill in CORE_SKILL_DIRS:
         skill_meta = check_structure.parse_front_matter(
@@ -1728,3 +1730,152 @@ def test_template_includes_gardening_comment_block() -> None:
     assert "gardening" not in parsed
     assert parsed["project"]["name"] == "meu-servico"
     assert parsed["packs"]["enabled"] == ["python"]
+
+
+# Multi-provider projection (unified-multi-provider, Tarefa 3).
+
+
+def test_init_claude_respects_skip_templates_and_keeps_project_files(tmp_path: Path) -> None:
+    target = make_target(tmp_path, "proj-claude-skip")
+    (target / ".harness").mkdir()
+    (target / ".harness" / "config.toml").write_text(
+        '[project]\nname = "skip"\nproviders = ["claude"]\n\n'
+        '[init]\nskip_templates = ["product"]\n',
+        encoding="utf-8",
+    )
+
+    assert run_init(target, "--agent", "claude") == 0
+    assert not (target / ".claude" / "rules" / "project" / "product.md").exists()
+    assert (target / ".claude" / "rules" / "project" / "tech.md").is_file()
+
+    claude_md = target / "CLAUDE.md"
+    claude_md.write_text("@CLAUDE.md\n# Nota local\n", encoding="utf-8")
+    assert run_init(target, "--agent", "claude", "--force") == 0
+    assert claude_md.read_text(encoding="utf-8") == "@CLAUDE.md\n# Nota local\n"
+
+
+def test_init_claude_settings_merge_and_conflict_without_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = make_target(tmp_path, "proj-claude-merge")
+    settings_path = target / ".claude" / "settings.json"
+    settings_path.parent.mkdir(parents=True)
+    initial_doc = {
+        "permissions": {"allow": ["Read"]},
+        "hooks": {
+            "PreToolUse": [
+                {
+                    "matcher": "Bash",
+                    "hooks": [{"type": "command", "command": "echo third-party", "timeout": 5}],
+                }
+            ]
+        },
+    }
+    settings_path.write_text(json.dumps(initial_doc, indent=2) + "\n", encoding="utf-8")
+
+    assert run_init(target, "--agent", "claude") == 0
+    out = capsys.readouterr().out
+    assert "merge: .claude/settings.json" in out
+    merged = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert merged["permissions"] == {"allow": ["Read"]}
+    pre_cmds = [h["command"] for g in merged["hooks"]["PreToolUse"] for h in g["hooks"]]
+    assert "echo third-party" in pre_cmds
+    assert 'python "${CLAUDE_PROJECT_DIR}/.harness/runtime/cli.py" hook pre --agent claude' in (
+        pre_cmds
+    )
+
+    # Simulate conflict on kit handler without --force: zero mutations.
+    for group in merged["hooks"]["PreToolUse"]:
+        for handler in group["hooks"]:
+            if ".harness/runtime/cli.py" in handler.get("command", ""):
+                handler["timeout"] = 99
+    settings_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    (target / ".harness" / "core.toml").unlink()
+    before = snapshot(target)
+    capsys.readouterr()
+
+    assert run_init(target, "--agent", "claude") == 1
+    conflict_out = capsys.readouterr().out
+    assert "conflict: .claude/settings.json" in conflict_out
+    assert "nothing was written" in conflict_out
+    assert snapshot(target) == before
+
+    # With --force, only the kit handler is reset; third-party entries remain intact.
+    assert run_init(target, "--agent", "claude", "--force") == 0
+    fixed = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert fixed["permissions"] == {"allow": ["Read"]}
+    all_cmds = [h["command"] for g in fixed["hooks"]["PreToolUse"] for h in g["hooks"]]
+    assert "echo third-party" in all_cmds
+    kit_pre = [
+        h
+        for g in fixed["hooks"]["PreToolUse"]
+        for h in g["hooks"]
+        if ".harness/runtime/cli.py" in h.get("command", "")
+    ]
+    assert len(kit_pre) == 1
+    assert kit_pre[0]["timeout"] == 30
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--agent", "cursor"], "unsupported --agent `cursor`"),
+        (["--agent=codex"], "unsupported --agent `codex`"),
+        (["--agent"], "--agent needs a value"),
+        (["--catalog", "--agent", "claude"], "--catalog and --recommend cannot be combined"),
+    ],
+)
+def test_init_rejects_invalid_agent_arguments(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: list[str], message: str
+) -> None:
+    target = make_target(tmp_path)
+
+    assert run_init(target, *args) == 1
+    assert message in capsys.readouterr().out
+    assert files_under(target) == set()
+
+
+def test_global_claude_config_is_never_a_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    target = home / ".claude" / "settings"
+    target.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+
+    assert run_init(target, "--agent", "claude") == 1
+    assert "~/.claude/" in capsys.readouterr().out
+    assert files_under(target) == set()
+
+    custom_cfg = tmp_path / "custom_claude_cfg"
+    custom_cfg.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(custom_cfg))
+    assert run_init(custom_cfg, "--agent", "claude") == 1
+    assert "$CLAUDE_CONFIG_DIR" in capsys.readouterr().out
+    assert files_under(custom_cfg) == set()
+
+
+def test_init_claude_rejects_symlink_settings_or_claude_md(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = make_target(tmp_path, "proj-claude-sym")
+    settings_path = target / ".claude" / "settings.json"
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text("{}\n", encoding="utf-8")
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}\n", encoding="utf-8")
+    orig_is_symlink = Path.is_symlink
+    orig_resolve = Path.resolve
+
+    def fake_is_symlink(self: Path) -> bool:
+        return self == settings_path or orig_is_symlink(self)
+
+    def fake_resolve(self: Path, strict: bool = False) -> Path:
+        return outside if self == settings_path else orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "is_symlink", fake_is_symlink)
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
+
+    with pytest.raises(init.InitError, match=r"(?i)symlink|outside"):
+        init.plan(SOURCE, init.Options(target=target, agent="claude", agent_explicit=True))
+    assert files_under(target) == {".claude/settings.json"}

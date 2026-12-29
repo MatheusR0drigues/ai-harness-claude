@@ -3,16 +3,15 @@
 Checks the guidance and wiring that Claude Code reads; no other IDE layout is required:
 - CLAUDE.md (and harness/templates/CLAUDE.md when present): exists, <= 200 lines, has the PT-BR
   sections of the template (accented or unaccented spellings).
-- .claude/rules/*.md (optional): optional YAML front matter with `paths:`, < 24000 bytes.
+- .claude/rules/*.md (optional): flat YAML front matter, valid trigger, < 24000 bytes.
 - .claude/skills/<name>/SKILL.md (optional): name = folder, lowercase-hyphen, description length.
-- .claude/settings.json (required): `{hooks: {Event: [...]}}`, every harness call is
-  `python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook <event> --agent claude`,
-  the only command allowed to carry double quotes (ADR-0033),
-  all four harness events are wired, tool events use `"matcher": ""`.
+- .claude/hooks.json (required): `{group: {Event: [...]}}`, every harness call is
+  `python ../scripts/harness/cli.py hook <event> --agent claude` without double quotes,
+  all six harness events are wired, tool events use `"matcher": ""`.
 - Every repository path quoted in backticks in CLAUDE.md, README.md, .claude/ and docs/*.md
-  exists.
+  exists (the preserved Stage-1 catalogs are excluded).
 - harness/packs/*/pack.toml load with `config.load_pack`.
-- plugin/ (when present): manifest, forbidden files, rules, skills,
+- plugin/ (only when plugin/plugin.json exists): manifest, forbidden files, rules, skills,
   native subagents, shared scripts identical to scripts/harness/.
 - No private-domain or other-IDE leaks in plugin/ and harness/templates/.
 
@@ -59,9 +58,9 @@ SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SKILL_NAME_MAX = 64
 DESCRIPTION_MIN, DESCRIPTION_MAX = 30, 1024
 RULE_TRIGGERS = ("always_on", "model_decision", "glob", "manual")
-RULE_MAX_BYTES = 24_000  # Keep rule files strictly below 24 KB for lean context
+RULE_MAX_BYTES = 24_000  # Claude Code truncates rule files at 24 KB: stay strictly below
 PATH_REF = re.compile(
-    r"`((?:\.claude|\.harness|scripts|tests|docs|harness|tools|plugin|specs|contracts|schemas)/[^`\s<>*{}]*)`"
+    r"`((?:\.claude|\.claude|\.harness|scripts|tests|docs|harness|tools|plugin|specs|contracts|schemas)/[^`\s<>*{}]*)`"
 )
 MD_LINK_REF = re.compile(r"\]\(([^)\s]+)\)")
 STANDALONE_OPTIONAL_PREFIXES = (
@@ -77,7 +76,7 @@ STANDALONE_OPTIONAL_PREFIXES = (
 )
 PROJECT_RULE_FILES = frozenset(f"{name}.md" for name in config.INIT_TEMPLATE_NAMES)
 
-HOOKS_FILE = dialect.HOOKS_REL
+HOOKS_FILE = dialect.CLAUDE_HOOKS_REL
 CLI = "scripts/harness/cli.py"
 _KNOWN_CLI_RELS = (
     (config.SOURCE_LAYOUT.runtime_rel / "cli.py").as_posix(),
@@ -87,20 +86,28 @@ AGENT = "claude"
 HOOK_EVENTS = dialect.RENDERED_EVENTS  # hook event -> harness CLI event, in render order
 TOOL_EVENTS = dialect.TOOL_EVENTS
 HOOK_CALL = re.compile(r"\bhook\s+([\w-]+)\s+--agent\s+([\w-]+)")
-PROJECT_DIR = "${CLAUDE_PROJECT_DIR}"
-# Single literal spaces and ASCII-only `\w`: a shell splits on nothing else, so
-# a command is accepted only when `HARNESS_COMMAND.fullmatch(command.strip(" "))`.
 HARNESS_COMMAND = re.compile(
-    r'python3? "\$\{CLAUDE_PROJECT_DIR\}/scripts/harness/cli\.py"'
-    r" hook [\w-]+ --agent claude",
+    r"^python3?\s+\.\./scripts/harness/cli\.py\s+hook\s+[\w-]+\s+--agent\s+claude$"
+)
+CLAUDE_HOOKS_FILE = dialect.CLAUDE_HOOKS_REL
+CLAUDE_AGENT = "claude"
+CLAUDE_PROJECT_DIR = dialect.CLAUDE_PROJECT_DIR
+CLAUDE_HOOK_EVENTS = dialect.CLAUDE_RENDERED_EVENTS
+CLAUDE_AGENT_MODELS = frozenset({"haiku", "sonnet", "inherit"})
+CLAUDE_AGENT_TOOLS: dict[str, frozenset[str]] = {
+    name: frozenset(tools) for name, tools in dialect.get_dialect("claude").subagent_tools.items()
+}
+CLAUDE_ANY_AGENT_TOOLS = frozenset(tool for tools in CLAUDE_AGENT_TOOLS.values() for tool in tools)
+CLAUDE_WRITE_OR_SHELL_TOOLS = frozenset(
+    {"Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell"}
+)
+CLAUDE_READ_ONLY_AGENTS = frozenset({"researcher", "planner"})
+MCP_TOOL_PATTERN = re.compile(r"^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$")
+CLAUDE_PACK_HOOK_COMMAND_RE = re.compile(
+    r'python3? "\$\{CLAUDE_PROJECT_DIR\}/\.harness/packs/[a-z0-9-]+/scripts/'
+    r'[A-Za-z0-9_.-]+\.py"(?: --agent claude)?',
     re.ASCII,
 )
-PACK_HOOK_COMMAND_RE = re.compile(
-    r'python3? "\$\{CLAUDE_PROJECT_DIR\}/\.harness/packs/[a-z0-9-]+/scripts/[A-Za-z0-9_.-]+\.py"',
-    re.ASCII,
-)
-KIT_COMMAND_FORM = f'python "{PROJECT_DIR}/{CLI}" hook <event> --agent {AGENT}'
-MIGRATE_HINT = f"; run `python {CLI} init --force` to migrate"
 DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 
 PLUGIN = "plugin"
@@ -108,24 +115,28 @@ PLUGIN_NAME = "ai-harness"
 PLUGIN_FIELDS = ("displayName", "version", "description")
 PLUGIN_ROOT_FORBIDDEN = ("hooks.json",)
 PLUGIN_ANYWHERE_FORBIDDEN = ("mcp_config.json",)
-OTHER_IDE_DIRS = frozenset({".agents", ".kiro", ".codex"})
+OTHER_IDE_DIRS = frozenset({".claude", ".kiro", ".codex"})
+PLUGIN_FORBIDDEN_DIRS = OTHER_IDE_DIRS
 RESERVED_AGENT_NAMES = frozenset({"self", "browser", "research", "deepagent", "review-agent"})
-CLAUDE_AGENT_TOOLS: dict[str, frozenset[str]] = {
-    "researcher": frozenset({"Read", "Grep", "Glob"}),
-    "planner": frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch"}),
-    "implementer": frozenset({"Read", "Grep", "Glob", "Edit", "MultiEdit", "Write", "Bash"}),
-    "code-reviewer": frozenset({"Read", "Grep", "Glob", "Bash"}),
-    "security-auditor": frozenset({"Read", "Grep", "Glob", "Bash"}),
+AGENT_TOOLS: dict[str, frozenset[str]] = {
+    "researcher": frozenset({"read_file"}),
+    "planner": frozenset({"read_file", "search_web"}),
+    "implementer": frozenset(
+        {"read_file", "edit_file", "write_file", "run_command", "manage_task"}
+    ),
+    "code-reviewer": frozenset({"read_file", "run_command", "manage_task"}),
+    "security-auditor": frozenset({"read_file", "run_command", "manage_task"}),
 }
-AGENT_TOOLS = CLAUDE_AGENT_TOOLS
-ANY_AGENT_TOOLS = frozenset(tool for tools in CLAUDE_AGENT_TOOLS.values() for tool in tools)
+ANY_AGENT_TOOLS = CLAUDE_ANY_AGENT_TOOLS
 WRITE_OR_SHELL_TOOLS = frozenset(
-    {"Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell"}
-)
-READ_ONLY_AGENTS = frozenset(
     {
-        "researcher",
-        "planner",
+        "edit_file",
+        "write_file",
+        "write_to_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "run_command",
+        "send_command_input",
     }
 )
 AUDITOR_AGENTS = frozenset({"code-reviewer", "security-auditor"})
@@ -142,7 +153,7 @@ CORE_SKILL_NAMES = frozenset(
         "git-worktree-flow",
     }
 )
-LEAK_TERMS = re.compile(r"(?i)\bAP-00[1-6]\b|\.agents\b|\.kiro\b|\.codex\b|\{\{")
+LEAK_TERMS = re.compile(r"(?i)\bAP-00[1-6]\b|\.kiro\b|\.codex\b|\{\{")
 PRIVATE_TOKEN_RE = re.compile(r"src/[a-z0-9_-]+/|[a-z0-9]+(?:-[a-z0-9]+)*")
 # SHA-256 digests of lowercase private project/client identifiers and internal paths (ADR-0026).
 PRIVATE_TOKEN_HASHES = frozenset(
@@ -157,16 +168,15 @@ PRIVATE_TOKEN_HASHES = frozenset(
 )
 HINT = (
     "Fix the files listed above. Keep CLAUDE.md a short map (detail goes to rules or skills), "
-    "keep every rule below 24000 bytes with valid front matter, wire .claude/settings.json with "
-    '`python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" hook <event> '
-    "--agent claude` and "
+    "keep every rule below 24000 bytes with valid front matter, wire .claude/hooks.json with "
+    "`python ../scripts/harness/cli.py hook <event> --agent claude` (no double quotes) and "
     "keep plugin/ free of private-domain and other-IDE content. Never edit this gate to make it "
     "pass."
 )
 
 
-def parse_front_matter(text: str) -> dict[str, str | list[str]] | None:
-    """Flat or list-valued YAML front matter; None when the file does not start with one."""
+def parse_front_matter(text: str) -> dict[str, str] | None:
+    """Flat `key: value` YAML front matter; None when the file does not start with one."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return None
@@ -174,28 +184,11 @@ def parse_front_matter(text: str) -> dict[str, str | list[str]] | None:
         end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
     except StopIteration:
         return None
-    meta: dict[str, str | list[str]] = {}
-    current_key: str | None = None
+    meta: dict[str, str] = {}
     for line in lines[1:end]:
-        stripped = line.strip()
-        if stripped.startswith("- ") and current_key:
-            item = stripped[2:].strip().strip("\"'")
-            val = meta.get(current_key)
-            if isinstance(val, list):
-                val.append(item)
-            else:
-                meta[current_key] = [item]
-            continue
         if ":" in line and not line.startswith((" ", "\t", "-")):
             key, value = line.split(":", 1)
-            current_key = key.strip()
-            val_str = value.strip().strip("\"'")
-            if val_str == "[]":
-                meta[current_key] = []
-            elif val_str:
-                meta[current_key] = val_str
-            else:
-                meta[current_key] = []
+            meta[key.strip()] = value.strip().strip("\"'")
     return meta
 
 
@@ -214,10 +207,41 @@ YAML_INDICATORS = tuple("-?:,[]{}#&*!|>'\"%@`")
 _YAML_GLOB_WILDCARDS = ("*", "?", "[", "{")
 
 
+def _raw_front_matter_field(text: str, key: str) -> str | None:
+    """Return raw value after `<key>:` inside `--- ... ---` before quote stripping, or None."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    try:
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    except StopIteration:
+        return None
+    for line in lines[1:end]:
+        if ":" in line and not line.startswith((" ", "\t", "-")):
+            field, value = line.split(":", 1)
+            if field.strip() == key:
+                return value.strip()
+    return None
+
+
+def _check_globs_value(raw_value: str | None, where: str) -> list[str]:
+    """Validate raw `globs:` front-matter value for non-empty patterns and quoted YAML wildcards."""
+    if raw_value is None or not raw_value.strip():
+        return [f"{where}: trigger glob needs `globs` (comma-separated patterns)"]
+    stripped = raw_value.strip()
+    is_quoted = len(stripped) >= 2 and stripped[0] in ('"', "'") and stripped[-1] == stripped[0]
+    if not is_quoted and any(ch in _YAML_GLOB_WILDCARDS for ch in stripped):
+        return [f"{where}: globs with YAML wildcards must be quoted"]
+    inner = stripped[1:-1] if is_quoted else stripped
+    if not inner.strip() or any(not item.strip() for item in inner.split(",")):
+        return [f"{where}: trigger glob needs non-empty `globs` patterns (no empty items)"]
+    return []
+
+
 def yaml_problems(text: str) -> list[str]:
     """Front-matter values that a real YAML parser would reject or misread.
 
-    Claude Code parses front matter with a YAML parser; an unquoted value containing `: `
+    Claude Code parses front matter with a full YAML parser; an unquoted value containing `: `
     or starting with an indicator character makes the whole block invalid, and the skill, rule
     or subagent silently disappears.
     """
@@ -290,8 +314,30 @@ def _check_agents_file(paths: Sequence[Path], root: Path) -> list[str]:
     return errors
 
 
-def _check_guidance(path: Path, root: Path) -> list[str]:
-    paths, errors = dialect.guidance_set(path, root)
+def _active_providers(root: Path) -> tuple[str, ...]:
+    """Detect active providers for `root` (source repo itself stays Claude Code)."""
+    if (root / PLUGIN / "plugin.json").is_file():
+        return ("claude",)
+    configured: list[str] = []
+    target = config.resolve_config_path(root)
+    if target.is_file():
+        try:
+            data = tomllib.loads(target.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+            data = {}
+        project = data.get("project")
+        raw_providers = (
+            cast(dict[str, object], project).get("providers") if isinstance(project, dict) else None
+        )
+        if isinstance(raw_providers, list):
+            for item in cast(list[object], raw_providers):
+                if isinstance(item, str) and item in dialect.DIALECTS and item not in configured:
+                    configured.append(item)
+    return dialect.detect_providers(root, configured=configured)
+
+
+def _check_guidance(path: Path, root: Path, *, provider: str = "claude") -> list[str]:
+    paths, errors = dialect.get_dialect(provider).guidance_set(path, root)
     return [*errors, *_check_agents_file(paths, root)]
 
 
@@ -299,13 +345,78 @@ def check_agents_md(root: Path) -> list[str]:
     path = root / "CLAUDE.md"
     if not path.is_file():
         return ["CLAUDE.md: file is missing"]
-    return _check_guidance(path, root)
+    return _check_guidance(path, root, provider="claude")
+
+
+def check_claude_md(root: Path) -> list[str]:
+    if "claude" not in _active_providers(root) and not (root / "CLAUDE.md").is_file():
+        return []
+    path = root / "CLAUDE.md"
+    if not path.is_file():
+        return ["CLAUDE.md: file is missing"]
+    return _check_guidance(path, root, provider="claude")
 
 
 def check_agents_template(root: Path) -> list[str]:
     """The CLAUDE.md template projected into new repositories obeys the same contract."""
     path = root / AGENTS_TEMPLATE
     return _check_guidance(path, root) if path.is_file() else []
+
+
+def check_rule_file(path: Path, root: Path) -> list[str]:
+    where = rel(path, root)
+    data = path.read_bytes()
+    errors: list[str] = []
+    if len(data) >= RULE_MAX_BYTES:
+        errors.append(f"{where}: {len(data)} bytes; a rule must stay below {RULE_MAX_BYTES} bytes")
+    text = data.decode("utf-8-sig", errors="replace")
+    meta = parse_front_matter(text)
+    if meta is None:
+        errors.append(f"{where}: must start with a `---` front-matter block")
+        return errors
+    errors.extend(f"{where}: invalid YAML: {p}" for p in yaml_problems(text))
+    trigger = meta.get("trigger", "")
+    if trigger not in RULE_TRIGGERS:
+        errors.append(f"{where}: trigger must be one of {', '.join(RULE_TRIGGERS)}")
+    if trigger == "model_decision" and not meta.get("description"):
+        errors.append(f"{where}: trigger model_decision needs a `description`")
+    if trigger == "glob":
+        errors.extend(_check_globs_value(_raw_front_matter_field(text, "globs"), where))
+    return errors
+
+
+def _parse_claude_front_matter(text: str) -> dict[str, str | list[str]] | None:
+    """Flat or list-valued YAML front matter for Claude Code rules."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    try:
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    except StopIteration:
+        return None
+    meta: dict[str, str | list[str]] = {}
+    current_key: str | None = None
+    for line in lines[1:end]:
+        stripped = line.strip()
+        if stripped.startswith("- ") and current_key:
+            item = stripped[2:].strip().strip("\"'")
+            val = meta.get(current_key)
+            if isinstance(val, list):
+                val.append(item)
+            else:
+                meta[current_key] = [item]
+            continue
+        if ":" in line and not line.startswith((" ", "\t", "-")):
+            key, value = line.split(":", 1)
+            current_key = key.strip()
+            val_str = value.strip().strip("\"'")
+            if val_str == "[]":
+                meta[current_key] = []
+            elif val_str:
+                meta[current_key] = val_str
+            else:
+                meta[current_key] = []
+    return meta
 
 
 def _check_claude_paths_frontmatter(text: str, where: str) -> list[str]:
@@ -369,7 +480,7 @@ def _check_claude_paths_frontmatter(text: str, where: str) -> list[str]:
     return errors
 
 
-def check_rule_file(path: Path, root: Path) -> list[str]:
+def check_claude_rule_file(path: Path, root: Path) -> list[str]:
     where = rel(path, root)
     data = path.read_bytes()
     errors: list[str] = []
@@ -378,7 +489,7 @@ def check_rule_file(path: Path, root: Path) -> list[str]:
     text = data.decode("utf-8-sig", errors="replace")
     if not text.lstrip().startswith("---"):
         return errors
-    meta = parse_front_matter(text)
+    meta = _parse_claude_front_matter(text)
     if meta is None:
         errors.append(f"{where}: invalid front-matter block")
         return errors
@@ -392,11 +503,14 @@ def check_rule_file(path: Path, root: Path) -> list[str]:
     return errors
 
 
-def check_rules(root: Path) -> list[str]:
+def check_claude_rules(root: Path) -> list[str]:
+    rules_dir = root / ".claude" / "rules"
+    if not rules_dir.is_dir():
+        return []
     return [
         error
-        for path in sorted((root / ".claude" / "rules").rglob("*.md"))
-        for error in check_rule_file(path, root)
+        for path in sorted(rules_dir.rglob("*.md"))
+        for error in check_claude_rule_file(path, root)
     ]
 
 
@@ -428,11 +542,103 @@ def _folders(directory: Path) -> list[Path]:
     return sorted(p for p in directory.iterdir() if p.is_dir()) if directory.is_dir() else []
 
 
-def check_skills(root: Path) -> list[str]:
+def check_claude_skills(root: Path) -> list[str]:
+    if "claude" not in _active_providers(root) and not (root / ".claude" / "skills").is_dir():
+        return []
     return [
         error
         for folder in _folders(root / ".claude" / "skills")
         for error in check_skill_folder(folder, root)
+    ]
+
+
+def _check_claude_agent_tools(name: str, value: str, where: str) -> list[str]:
+    tools = [item.strip() for item in value.split(",") if item.strip()]
+    if not tools:
+        return [f"{where}: missing or empty `tools` list (expected e.g. `Read, Grep, Glob`)"]
+    errors: list[str] = []
+    mcp_tools = [tool for tool in tools if MCP_TOOL_PATTERN.fullmatch(tool)]
+    unknown = [
+        tool for tool in tools if tool not in CLAUDE_ANY_AGENT_TOOLS and tool not in mcp_tools
+    ]
+    if unknown:
+        errors.append(
+            f"{where}: unknown tools {', '.join(unknown)} "
+            f"(known: {', '.join(sorted(CLAUDE_ANY_AGENT_TOOLS))})"
+        )
+    if name in CLAUDE_READ_ONLY_AGENTS:
+        writes = [tool for tool in tools if tool in CLAUDE_WRITE_OR_SHELL_TOOLS]
+        if writes:
+            errors.append(
+                f"{where}: {name} must stay read-only; remove write/shell tools {', '.join(writes)}"
+            )
+    if name in AUDITOR_AGENTS:
+        errors += [
+            f"{where}: review agent {name} must not use MCP tool {tool}" for tool in mcp_tools
+        ]
+    expected = CLAUDE_AGENT_TOOLS.get(name)
+    if expected is not None:
+        disallowed = [tool for tool in tools if tool not in expected and tool not in unknown]
+        if disallowed:
+            errors.append(
+                f"{where}: tools {', '.join(disallowed)} are not allowed for `{name}` "
+                f"(expected: {', '.join(sorted(expected))})"
+            )
+        missing = sorted(expected - set(tools))
+        if missing:
+            errors.append(f"{where}: missing required tools for `{name}`: {', '.join(missing)}")
+    return errors
+
+
+def _check_claude_agent(path: Path, root: Path) -> list[str]:
+    where = rel(path, root)
+    text = read(path)
+    meta = parse_front_matter(text)
+    if meta is None:
+        return [f"{where}: must start with a `---` front-matter block"]
+    errors = [f"{where}: invalid YAML: {p}" for p in yaml_problems(text)]
+    name = meta.get("name", "")
+    if name != path.stem:
+        errors.append(f"{where}: name `{name}` must equal the file name `{path.stem}`")
+    if name in RESERVED_AGENT_NAMES or path.stem in RESERVED_AGENT_NAMES:
+        errors.append(f"{where}: name `{name}` collides with a reserved agent name")
+    description = meta.get("description", "")
+    if not DESCRIPTION_MIN <= len(description) <= DESCRIPTION_MAX:
+        errors.append(
+            f"{where}: description must be {DESCRIPTION_MIN}-{DESCRIPTION_MAX} characters"
+        )
+    if "subagent" in meta:
+        errors.append(f"{where}: subagent field is forbidden")
+    if "mainAgent" in meta:
+        errors.append(f"{where}: mainAgent field is forbidden")
+    if "model" in meta:
+        model = meta["model"]
+        if model not in CLAUDE_AGENT_MODELS:
+            errors.append(f"{where}: model `{model}` must be haiku, sonnet or inherit")
+    errors += _check_claude_agent_tools(name, meta.get("tools", ""), where)
+    body = body_of(text)
+    if "send_message" in body:
+        errors.append(f"{where}: send_message is forbidden")
+    if name in AUDITOR_AGENTS:
+        missing = [term for term in VERDICT_TERMS if term not in body]
+        if missing:
+            errors.append(
+                f"{where}: auditor prompt must use the verdict vocabulary PASS | FAIL and "
+                f"[blocker | major | minor]; missing {', '.join(missing)}"
+            )
+    return errors
+
+
+def check_claude_agents(root: Path) -> list[str]:
+    if "claude" not in _active_providers(root) and not (root / ".claude" / "agents").is_dir():
+        return []
+    agents_dir = root / ".claude" / "agents"
+    if not agents_dir.is_dir():
+        return []
+    return [
+        error
+        for path in sorted(agents_dir.glob("*.md"))
+        for error in _check_claude_agent(path, root)
     ]
 
 
@@ -455,24 +661,32 @@ def _local_markdown_refs(text: str) -> set[str]:
 
 
 def guidance_files(root: Path) -> Iterator[Path]:
-    for name in ("CLAUDE.md", "README.md"):
-        if (root / name).is_file():
-            yield root / name
-    yield from sorted((root / ".claude" / "rules").rglob("*.md"))
-    yield from sorted((root / ".claude" / "skills").glob("*/**/*.md"))
+    providers = _active_providers(root)
+    if (root / "CLAUDE.md").is_file():
+        yield root / "CLAUDE.md"
+    if "claude" in providers and (root / "CLAUDE.md").is_file():
+        yield root / "CLAUDE.md"
+    if (root / "README.md").is_file():
+        yield root / "README.md"
+    if "claude" in providers:
+        yield from sorted((root / ".claude" / "rules").glob("*.md"))
+        yield from sorted((root / ".claude" / "skills").glob("*/**/*.md"))
+    if "claude" in providers:
+        yield from sorted((root / ".claude" / "rules").rglob("*.md"))
+        yield from sorted((root / ".claude" / "skills").glob("*/**/*.md"))
     yield from sorted((root / "docs").glob("*.md"))
     yield from sorted((root / "docs" / "context").glob("*.md"))
 
 
 def _is_standalone_kit_guidance(path: Path, root: Path) -> bool:
     rel_path = rel(path, root)
-    if rel_path.startswith(".claude/skills/"):
+    if rel_path.startswith((".claude/skills/", ".claude/skills/")):
         return True
     if rel_path.startswith((".claude/rules/core/", ".claude/rules/packs/")):
         return True
     if rel_path.startswith(".claude/rules/project/"):
         return False
-    if rel_path.startswith(".claude/rules/"):
+    if rel_path.startswith((".claude/rules/", ".claude/rules/")):
         return path.name not in PROJECT_RULE_FILES
     return False
 
@@ -490,6 +704,7 @@ def check_references(root: Path) -> list[str]:
             for r in refs
             if not (root / r).exists()
             and not (is_standalone and r == "docs/adr/")
+            and not (relax_kit and r == ".claude/mcp_config.json")
             and not (relax_kit and r.startswith(STANDALONE_OPTIONAL_PREFIXES))
         }
         missing_links = {
@@ -501,7 +716,10 @@ def check_references(root: Path) -> list[str]:
                 relax_kit
                 and (
                     r.startswith(STANDALONE_OPTIONAL_PREFIXES)
-                    or (rel_path.startswith(".claude/skills/") and r.startswith("../"))
+                    or (
+                        rel_path.startswith((".claude/skills/", ".claude/skills/"))
+                        and r.startswith("../")
+                    )
                 )
             )
         }
@@ -546,8 +764,8 @@ def _path_tokens(command: str) -> list[str]:
     tokens: list[str] = []
     for raw in command.split():
         token = raw.strip("\"'")
-        if token.startswith(PROJECT_DIR + "/"):  # the kit command: root-relative path
-            token = token[len(PROJECT_DIR) + 1 :]
+        if token.startswith(CLAUDE_PROJECT_DIR + "/"):
+            token = token[len(CLAUDE_PROJECT_DIR) + 1 :]
         if "/" not in token and "\\" not in token:
             continue
         if token.startswith(("-", "/", "~", "$", "%")) or "://" in token or DRIVE_PATH.match(token):
@@ -560,30 +778,28 @@ def _cli_rel_for(layout: config.Layout) -> str:
     return (layout.runtime_rel / "cli.py").as_posix()
 
 
-def _harness_command_re(cli_rel: str) -> re.Pattern[str]:
-    return re.compile(
-        rf'python3? "\$\{{CLAUDE_PROJECT_DIR\}}/{re.escape(cli_rel)}"'
-        rf" hook [\w-]+ --agent {re.escape(AGENT)}",
-        re.ASCII,
-    )
-
-
 def _hint(layout: config.Layout) -> str:
     if layout == config.SOURCE_LAYOUT:
         return HINT
     cli_rel = _cli_rel_for(layout)
     return (
         "Fix the files listed above. Keep CLAUDE.md a short map (detail goes to rules or skills), "
-        "keep every rule below 24000 bytes with valid front matter, "
-        "wire .claude/settings.json with "
-        f'`python "${{CLAUDE_PROJECT_DIR}}/{cli_rel}" hook <event> '
-        f"--agent {AGENT}` and "
+        "keep every rule below 24000 bytes with valid front matter, wire .claude/hooks.json with "
+        f"`python ../{cli_rel} hook <event> --agent claude` (no double quotes) and "
         "keep plugin/ free of private-domain and other-IDE content. Never edit this gate to make "
         "it pass."
     )
 
 
-def _check_command(
+def _claude_harness_command_re(cli_rel: str) -> re.Pattern[str]:
+    return re.compile(
+        rf'python3? "\$\{{CLAUDE_PROJECT_DIR\}}/{re.escape(cli_rel)}"'
+        rf" hook [\w-]+ --agent {re.escape(CLAUDE_AGENT)}",
+        re.ASCII,
+    )
+
+
+def _check_claude_command(
     command: str,
     label: str,
     root: Path,
@@ -591,9 +807,9 @@ def _check_command(
     cli_rel: str = CLI,
     harness_command: re.Pattern[str] | None = None,
 ) -> list[str]:
-    """Rules every hook command obeys (CWD = repository root)."""
+    """Rules every Claude Code hook command obeys (CWD = repository root)."""
     errors: list[str] = []
-    expected = HARNESS_COMMAND if harness_command is None else harness_command
+    expected = _claude_harness_command_re(cli_rel) if harness_command is None else harness_command
     if any(ord(c) < 32 or 127 <= ord(c) <= 159 or (c.isspace() and c != " ") for c in command):
         errors.append(
             f"{label}: commands must not contain control characters or non-ASCII "
@@ -601,12 +817,12 @@ def _check_command(
         )
     stripped = command.strip(" ")
     allowed_quoted = expected.fullmatch(stripped) or (
-        cli_rel == ".harness/runtime/cli.py" and PACK_HOOK_COMMAND_RE.fullmatch(stripped)
+        cli_rel == ".harness/runtime/cli.py" and CLAUDE_PACK_HOOK_COMMAND_RE.fullmatch(stripped)
     )
     if '"' in command and not allowed_quoted:
         errors.append(
             f"{label}: commands must contain no double quotes except the kit command "
-            f'`python "{PROJECT_DIR}/{cli_rel}" hook <event> --agent {AGENT}`'
+            f'`python "{CLAUDE_PROJECT_DIR}/{cli_rel}" hook <event> --agent {CLAUDE_AGENT}`'
         )
     for token in _path_tokens(command):
         normalized = token.replace("\\", "/")
@@ -615,25 +831,25 @@ def _check_command(
     return errors
 
 
-def _check_harness_call(
+def _check_claude_harness_call(
     command: str, event: str, matcher: str | None, label: str, *, cli_rel: str = CLI
 ) -> tuple[str | None, list[str]]:
-    """Validate one harness CLI call; return the harness event it wires (None if invalid)."""
     errors: list[str] = []
     call = HOOK_CALL.search(command)
     if call is None:
         return None, [
             f"{label}: harness call must be "
-            f'`python "{PROJECT_DIR}/{cli_rel}" hook <event> --agent {AGENT}`'
+            f'`python "{CLAUDE_PROJECT_DIR}/{cli_rel}" hook <event> --agent {CLAUDE_AGENT}`'
         ]
     cli_event, agent = call.groups()
-    expected = HOOK_EVENTS.get(event)
+    expected = CLAUDE_HOOK_EVENTS.get(event)
     if expected is None:
         return None, [
-            f"{label}: {event} does not call the harness (harness events: {', '.join(HOOK_EVENTS)})"
+            f"{label}: {event} does not call the harness "
+            f"(harness events: {', '.join(CLAUDE_HOOK_EVENTS)})"
         ]
-    if agent != AGENT:
-        errors.append(f"{label}: command uses --agent {agent}; expected --agent {AGENT}")
+    if agent != CLAUDE_AGENT:
+        errors.append(f"{label}: command uses --agent {agent}; expected --agent {CLAUDE_AGENT}")
     if cli_event != expected:
         errors.append(f"{label}: {event} must call `hook {expected}`, not `hook {cli_event}`")
     if event in TOOL_EVENTS and matcher != "":
@@ -644,26 +860,18 @@ def _check_harness_call(
     return (cli_event if not errors else None), errors
 
 
-def _check_entry(
+def _check_claude_entry(
     entry: dialect.HookEntry,
     root: Path,
     *,
     cli_rel: str = CLI,
-    harness_command: re.Pattern[str] | None = None,
+    harness_command: re.Pattern[str],
+    adapter: dialect.DialectAdapter,
 ) -> tuple[list[str], int]:
-    """Errors of one handler entry and how many valid harness CLI calls it holds.
-
-    Every command that calls the CLI obeys the harness rules, kit entry or not (D17); the
-    quoting and path rules of `_check_command` reach third-party entries only when the dialect
-    says so.
-    """
     if entry.owner == "kit":
         errors = [] if entry.commands else [f"{entry.label}: declares no `command`"]
     else:
-        errors = dialect.third_party_errors(entry)
-    event = entry.event
-    entry_label = entry.label
-    expected_command = HARNESS_COMMAND if harness_command is None else harness_command
+        errors = adapter.third_party_errors(entry)
     calls = 0
     for command in entry.commands:
         normalized_cmd = command.replace("\\", "/")
@@ -671,22 +879,22 @@ def _check_entry(
             candidate in normalized_cmd for candidate in _KNOWN_CLI_RELS
         )
         command_errors: list[str] = []
-        if calls_cli or entry.owner == "kit" or dialect.QUOTES_RULE_APPLIES_TO_THIRD_PARTY:
-            command_errors += _check_command(
+        if calls_cli or entry.owner == "kit" or adapter.quotes_rule_applies_to_third_party:
+            command_errors += _check_claude_command(
                 command,
-                entry_label,
+                entry.label,
                 root,
                 cli_rel=cli_rel,
-                harness_command=expected_command,
+                harness_command=harness_command,
             )
         if calls_cli:
-            harness_event, call_errors = _check_harness_call(
-                command, event, entry.matcher, entry_label, cli_rel=cli_rel
+            harness_event, call_errors = _check_claude_harness_call(
+                command, entry.event, entry.matcher, entry.label, cli_rel=cli_rel
             )
             command_errors += call_errors
-            if event in HOOK_EVENTS and (
+            if entry.event in CLAUDE_HOOK_EVENTS and (
                 cli_rel not in normalized_cmd
-                or (not command_errors and not expected_command.fullmatch(command.strip(" ")))
+                or (not command_errors and not harness_command.fullmatch(command.strip(" ")))
             ):
                 migrate_hint = (
                     f"; run `python {cli_rel} init --force` to migrate"
@@ -694,10 +902,9 @@ def _check_entry(
                     else ""
                 )
                 command_errors.append(
-                    f"{entry_label}: harness call must be exactly "
-                    f'`python "{PROJECT_DIR}/{cli_rel}" hook {HOOK_EVENTS[event]} '
-                    f"--agent {AGENT}`"
-                    f"{migrate_hint}"
+                    f"{entry.label}: harness call must be exactly "
+                    f'`python "{CLAUDE_PROJECT_DIR}/{cli_rel}" hook '
+                    f"{CLAUDE_HOOK_EVENTS[entry.event]} --agent {CLAUDE_AGENT}`{migrate_hint}"
                 )
             if harness_event is not None and not command_errors:
                 calls += 1
@@ -705,39 +912,42 @@ def _check_entry(
     return errors, calls
 
 
-def check_hooks(root: Path) -> list[str]:
+def check_claude_hooks(root: Path) -> list[str]:
+    adapter = dialect.get_dialect("claude")
     layout = config.detect_layout(root)
     cli_rel = _cli_rel_for(layout)
-    harness_command = _harness_command_re(cli_rel)
-    path = root / HOOKS_FILE
+    harness_command = _claude_harness_command_re(cli_rel)
+    path = root / CLAUDE_HOOKS_FILE
     if not path.is_file():
-        return [f"{HOOKS_FILE}: file is missing (project it with `python {cli_rel} init`)"]
+        return [f"{CLAUDE_HOOKS_FILE}: file is missing (project it with `python {cli_rel} init`)"]
     try:
-        doc = dialect.load(path.read_bytes())
+        doc = adapter.load(path.read_bytes())
     except dialect.HooksFileError as exc:
         return [str(exc)]
-    errors = dialect.top_level_errors(doc)
+    errors = adapter.top_level_errors(doc)
     wired: Counter[str] = Counter()
-    # One walk per top-level key keeps the errors of each key in document order: the entry
-    # errors of a key, then its shape errors, before the next key.
-    for name, value in doc.items():
-        entries, shape_errors = dialect.walk({name: value})
-        for entry in entries:
-            entry_errors, calls = _check_entry(
-                entry, root, cli_rel=cli_rel, harness_command=harness_command
-            )
-            errors += entry_errors
-            wired[entry.event] += calls
-        errors += shape_errors
-    # D16: count valid harness CLI calls per rendered event; pack commands never count.
+    entries, shape_errors = adapter.walk(doc)
+    for entry in entries:
+        entry_errors, calls = _check_claude_entry(
+            entry,
+            root,
+            cli_rel=cli_rel,
+            harness_command=harness_command,
+            adapter=adapter,
+        )
+        errors += entry_errors
+        wired[entry.event] += calls
+    errors += shape_errors
     errors.extend(
-        f"{HOOKS_FILE}: {event} has {wired[event]} harness entries; keep exactly one"
-        for event in HOOK_EVENTS
+        f"{CLAUDE_HOOKS_FILE}: {event} has {wired[event]} harness entries; keep exactly one"
+        for event in CLAUDE_HOOK_EVENTS
         if wired[event] > 1
     )
-    missing = [f"{event} (hook {cli})" for event, cli in HOOK_EVENTS.items() if not wired[event]]
+    missing = [
+        f"{event} (hook {cli})" for event, cli in CLAUDE_HOOK_EVENTS.items() if not wired[event]
+    ]
     if missing:
-        errors.append(f"{HOOKS_FILE}: missing harness events: {', '.join(missing)}")
+        errors.append(f"{CLAUDE_HOOKS_FILE}: missing harness events: {', '.join(missing)}")
     return errors
 
 
@@ -771,7 +981,7 @@ def check_packs(root: Path, *, _packs_tree: _TreeSnapshot | None = None) -> list
             else []
         )
         for rule_path in rule_files:
-            errors.extend(check_rule_file(rule_path, root))
+            errors.extend(check_claude_rule_file(rule_path, root))
     return errors
 
 
@@ -974,7 +1184,7 @@ def _check_plugin_forbidden(
     plugin: Path, root: Path, *, plugin_tree: _TreeSnapshot | None = None
 ) -> list[str]:
     errors = [
-        f"{PLUGIN}/{name}: forbidden in the global plugin (hooks live in .claude/settings.json)"
+        f"{PLUGIN}/{name}: forbidden in the global plugin (hooks live in .claude/hooks.json)"
         for name in PLUGIN_ROOT_FORBIDDEN
         if (plugin / name).exists()
     ]
@@ -1041,7 +1251,7 @@ def _check_plugin_rules(
     )
     for path in rule_files:
         if path.name != "CLAUDE.md":
-            errors += check_rule_file(path, root)
+            errors += check_claude_rule_file(path, root)
     return errors
 
 
@@ -1049,7 +1259,7 @@ def _relative_refs(text: str) -> set[str]:
     """`../` targets of markdown links and of backtick spans that start with `../`.
 
     Only spans that begin with the path count: a quoted command such as
-    `python "${CLAUDE_PROJECT_DIR}/scripts/harness/cli.py" ...` is anchored at the root.
+    `python ../scripts/harness/cli.py ...` is relative to another directory (.claude/).
     Placeholders (`<`, `>`, `*`, `{`, `}`) are ignored.
     """
     candidates: list[str] = re.findall(r"\]\((\.\./[^)\s]+)\)", text)
@@ -1112,103 +1322,14 @@ def parse_inline_list(value: str) -> list[str] | None:
     return None if any(not item for item in items) else items
 
 
-MCP_TOOL_PATTERN = re.compile(r"^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$")
-
-
-def _check_agent_tools(name: str, value: str, where: str) -> list[str]:
-    tools = [item.strip() for item in value.split(",") if item.strip()]
-    if not tools:
-        return [f"{where}: missing or empty `tools` list (expected e.g. `Read, Grep, Glob`)"]
-    errors: list[str] = []
-    mcp_tools = [tool for tool in tools if MCP_TOOL_PATTERN.fullmatch(tool)]
-    unknown = [tool for tool in tools if tool not in ANY_AGENT_TOOLS and tool not in mcp_tools]
-    if unknown:
-        errors.append(
-            f"{where}: unknown tools {', '.join(unknown)} "
-            f"(known: {', '.join(sorted(ANY_AGENT_TOOLS))})"
-        )
-    if name in READ_ONLY_AGENTS:
-        writes = [tool for tool in tools if tool in WRITE_OR_SHELL_TOOLS]
-        if writes:
-            errors.append(
-                f"{where}: {name} must stay read-only; remove write/shell tools {', '.join(writes)}"
-            )
-    if name in AUDITOR_AGENTS:
-        errors += [
-            f"{where}: review agent {name} must not use MCP tool {tool}" for tool in mcp_tools
-        ]
-    expected = CLAUDE_AGENT_TOOLS.get(name)
-    if expected is not None:
-        disallowed = [tool for tool in tools if tool not in expected and tool not in unknown]
-        if disallowed:
-            errors.append(
-                f"{where}: tools {', '.join(disallowed)} are not allowed for `{name}` "
-                f"(expected: {', '.join(sorted(expected))})"
-            )
-        missing = sorted(expected - set(tools))
-        if missing:
-            errors.append(f"{where}: missing required tools for `{name}`: {', '.join(missing)}")
-    return errors
-
-
 def _check_plugin_agent(path: Path, root: Path) -> list[str]:
-    where = rel(path, root)
-    text = read(path)
-    meta = parse_front_matter(text)
-    if meta is None:
-        return [f"{where}: must start with a `---` front-matter block"]
-    errors = [f"{where}: invalid YAML: {p}" for p in yaml_problems(text)]
-    raw_name = meta.get("name", "")
-    name = raw_name if isinstance(raw_name, str) else ""
-    if name != path.stem:
-        errors.append(f"{where}: name `{name}` must equal the file name `{path.stem}`")
-    if name in RESERVED_AGENT_NAMES or path.stem in RESERVED_AGENT_NAMES:
-        errors.append(f"{where}: name `{name}` collides with a built-in Claude Code agent")
-    raw_desc = meta.get("description", "")
-    description = raw_desc if isinstance(raw_desc, str) else ""
-    if not DESCRIPTION_MIN <= len(description) <= DESCRIPTION_MAX:
-        errors.append(
-            f"{where}: description must be {DESCRIPTION_MIN}-{DESCRIPTION_MAX} characters"
-        )
-    raw_model = meta.get("model", "inherit")
-    model = raw_model if isinstance(raw_model, str) else ""
-    if model not in ("haiku", "sonnet", "inherit"):
-        errors.append(f"{where}: model `{model}` must be haiku, sonnet or inherit")
-    raw_tools = meta.get("tools", "")
-    tools_val = raw_tools if isinstance(raw_tools, str) else ""
-    errors += _check_agent_tools(name, tools_val, where)
-    if "subagent" in meta:
-        errors.append(f"{where}: subagent field is forbidden")
-    if "mainAgent" in meta:
-        errors.append(f"{where}: mainAgent field is forbidden")
-    body = body_of(text)
-    if "send_message" in body:
-        errors.append(f"{where}: send_message is forbidden in Claude Code agents")
-    if name in AUDITOR_AGENTS:
-        missing = [term for term in VERDICT_TERMS if term not in body]
-        if missing:
-            errors.append(
-                f"{where}: auditor prompt must use the verdict vocabulary PASS | FAIL and "
-                f"[blocker | major | minor]; missing {', '.join(missing)}"
-            )
-    return errors
+    return _check_claude_agent(path, root)
 
 
 def _check_plugin_agents(plugin: Path, root: Path) -> list[str]:
     return [
         error
         for path in sorted((plugin / "agents").glob("*.md"))
-        for error in _check_plugin_agent(path, root)
-    ]
-
-
-def check_agents(root: Path) -> list[str]:
-    agents_dir = root / ".claude" / "agents"
-    if not agents_dir.is_dir():
-        return []
-    return [
-        error
-        for path in sorted(agents_dir.glob("*.md"))
         for error in _check_plugin_agent(path, root)
     ]
 
@@ -1346,9 +1467,11 @@ def _kit_agents(root: Path) -> frozenset[str]:
     return frozenset(allowed)
 
 
-def local_agent_collisions(root: Path) -> list[str]:
-    agents_dir = root / ".claude" / "agents"
-    if not agents_dir.is_dir():
+def local_agent_collisions(root: Path, *, providers: Sequence[str] | None = None) -> list[str]:
+    active = _active_providers(root) if providers is None else tuple(providers)
+    agent_dirs = [root / dialect.get_dialect(provider).agent_dir / "agents" for provider in active]
+    existing_dirs = [d for d in agent_dirs if d.is_dir()]
+    if not existing_dirs:
         return []
     errors: list[str] = []
     global_map = {name.lower(): name for name in config.GLOBAL_AGENT_NAMES}
@@ -1356,37 +1479,42 @@ def local_agent_collisions(root: Path) -> list[str]:
     overrides = {name.lower() for name in config.agent_overrides(root)}
     kit_agents = _kit_agents(root)
 
-    for path in sorted(agents_dir.glob("*.md")):
-        where = rel(path, root)
-        text = read(path)
-        meta = parse_front_matter(text)
-        raw_fm_name = next((v for k, v in meta.items() if k.lower() == "name"), "") if meta else ""
-        fm_name = raw_fm_name.strip() if isinstance(raw_fm_name, str) else ""
-        if path.stem in kit_agents and fm_name == path.stem:
-            continue
-
-        candidates: list[str] = [path.stem]
-        if fm_name and fm_name != path.stem:
-            candidates.append(fm_name)
-
-        reported_for_file: set[str] = set()
-        for cand in candidates:
-            cand_lower = cand.lower()
-            if cand_lower in reported_for_file:
+    for agents_dir in existing_dirs:
+        for path in sorted(agents_dir.glob("*.md")):
+            where = rel(path, root)
+            text = read(path)
+            meta = parse_front_matter(text)
+            fm_name = (
+                next((v for k, v in meta.items() if k.lower() == "name"), "").strip()
+                if meta
+                else ""
+            )
+            if path.stem in kit_agents and fm_name == path.stem:
                 continue
-            if cand_lower in reserved_map:
-                reported_for_file.add(cand_lower)
-                errors.append(
-                    f"{where}: local agent `{cand}` collides with reserved agent "
-                    f"`{reserved_map[cand_lower]}`"
-                )
-            elif cand_lower in global_map:
-                if cand_lower not in overrides:
+
+            candidates: list[str] = [path.stem]
+            if fm_name and fm_name != path.stem:
+                candidates.append(fm_name)
+
+            reported_for_file: set[str] = set()
+            for cand in candidates:
+                cand_lower = cand.lower()
+                if cand_lower in reported_for_file:
+                    continue
+                if cand_lower in reserved_map:
                     reported_for_file.add(cand_lower)
                     errors.append(
-                        f"{where}: local agent `{cand}` collides with global agent "
-                        f"`{global_map[cand_lower]}` (declare in [agents].allow_override to allow)"
+                        f"{where}: local agent `{cand}` collides with reserved agent "
+                        f"`{reserved_map[cand_lower]}`"
                     )
+                elif cand_lower in global_map:
+                    if cand_lower not in overrides:
+                        reported_for_file.add(cand_lower)
+                        errors.append(
+                            f"{where}: local agent `{cand}` collides with global agent "
+                            f"`{global_map[cand_lower]}` (declare in [agents].allow_override to "
+                            "allow)"
+                        )
     return errors
 
 
@@ -1397,11 +1525,11 @@ def check_local_agents(root: Path) -> list[str]:
 CHECKS: tuple[Callable[[Path], list[str]], ...] = (
     check_agents_md,
     check_agents_template,
-    check_rules,
-    check_skills,
-    check_agents,
+    check_claude_rules,
+    check_claude_skills,
+    check_claude_agents,
     check_references,
-    check_hooks,
+    check_claude_hooks,
     check_packs,
     check_catalog,
     check_mcp_catalog,
@@ -1449,3 +1577,9 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+check_rules = check_claude_rules
+check_skills = check_claude_skills
+check_agents = check_claude_agents
+check_hooks = check_claude_hooks

@@ -70,10 +70,9 @@ PATH_KEYS = (
     "Path",
     "Uri",
     "targetFile",
-    "file_path",
-    "notebook_path",
     "filePath",
     "file_path",
+    "notebook_path",
     "path",
     "paths",
     "sourcePath",
@@ -261,34 +260,37 @@ def parse(agent: str, event: str, raw: str) -> Event:
     action = ""
 
     if kind == "search":
-        paths_found: list[str] = []
-        search_path = (
-            _str(args.get("path"))
-            or _str(args.get("pathPattern"))
-            or _str(args.get("SearchPath"))
-            or _str(args.get("SearchDirectory"))
-            or _str(args.get("DirectoryPath"))
-        )
-        sub_inputs: list[str] = []
-        for key in ("path", "glob", "pathPattern", "includePattern"):
-            val = _str(args.get(key))
-            if val:
-                paths_found.append(val)
-                if key in ("glob", "includePattern"):
-                    sub_inputs.append(val)
-        if tool in ("Glob", "find_by_name"):
-            pat = _str(args.get("pattern")) or _str(args.get("Pattern"))
-            if pat:
-                paths_found.append(pat)
-                sub_inputs.append(pat)
-        if search_path:
-            base = search_path.rstrip("/\\")
-            for sub in sub_inputs:
-                cleaned_sub = sub.lstrip("/\\")
-                if cleaned_sub:
-                    paths_found.append(f"{base}/{cleaned_sub}" if base else cleaned_sub)
-        paths_found.extend(_search_targets(tool, args))
-        paths = tuple(dict.fromkeys(p for p in paths_found if p))
+        if tool in ("Grep", "Glob"):
+            paths_found: list[str] = []
+            search_path = (
+                _str(args.get("path"))
+                or _str(args.get("pathPattern"))
+                or _str(args.get("SearchPath"))
+                or _str(args.get("SearchDirectory"))
+                or _str(args.get("DirectoryPath"))
+            )
+            sub_inputs: list[str] = []
+            for key in ("path", "glob", "pathPattern", "includePattern"):
+                val = _str(args.get(key))
+                if val:
+                    paths_found.append(val)
+                    if key in ("glob", "includePattern"):
+                        sub_inputs.append(val)
+            if tool == "Glob":
+                pat = _str(args.get("pattern")) or _str(args.get("Pattern"))
+                if pat:
+                    paths_found.append(pat)
+                    sub_inputs.append(pat)
+            if search_path:
+                base = search_path.rstrip("/\\")
+                for sub in sub_inputs:
+                    cleaned_sub = sub.lstrip("/\\")
+                    if cleaned_sub:
+                        paths_found.append(f"{base}/{cleaned_sub}" if base else cleaned_sub)
+            paths_found.extend(_search_targets(tool, args))
+            paths = tuple(dict.fromkeys(p for p in paths_found if p))
+        else:
+            paths = _search_targets(tool, args)
         command = ""
         include_ignored = args.get("includeIgnoredFiles") in (True, "yes", "true")
 

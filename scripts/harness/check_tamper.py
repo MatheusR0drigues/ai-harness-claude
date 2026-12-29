@@ -1,8 +1,9 @@
 """Deterministic SHA-256 tamper baseline for critical harness files (stdlib only).
 
-Monitors `.claude/settings.json`, `harness/core.toml`, and `scripts/harness/*.py` using
-LF-normalized SHA-256 digests stored in `harness/baseline.json` (ADR-0014). The hooks file is
-digested over its canonical kit entries only, so third-party hooks never look like tampering.
+Monitors provider hooks files (`.claude/settings.json` and/or `.claude/settings.json`),
+`harness/core.toml`, and `scripts/harness/*.py` using LF-normalized SHA-256 digests stored in
+`harness/baseline.json` (ADR-0014, ADR-0075). Each hooks file is digested over its canonical kit
+entries only, so third-party hooks never look like tampering.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ import dialect
 REPO_ROOT = config.REPO_ROOT
 BASELINE_REL = "harness/baseline.json"
 HOOKS_REL = dialect.HOOKS_REL
+_HOOKS_BY_REL: dict[str, str] = {
+    dialect.get_dialect(provider).hooks_rel: provider for provider in dialect.SUPPORTED_PROVIDERS
+}
 CORE_REL = "harness/core.toml"
 SCRIPTS_DIR_REL = "scripts/harness"
 BASELINE_VERSION = 2
@@ -44,19 +48,28 @@ def canonical_bytes(value: object) -> bytes:
     )
 
 
-def hooks_digest(data: bytes) -> str | None:
-    """SHA-256 of the canonical kit entries of the hooks file; None when it is not valid."""
+def hooks_digest_for(rel: str, data: bytes) -> str | None:
+    """SHA-256 of canonical kit entries for the provider hooks file at `rel`, or None."""
+    provider = _HOOKS_BY_REL.get(rel)
+    if provider is None:
+        return None
+    adapter = dialect.get_dialect(provider)
     try:
-        doc = dialect.load(data)
+        doc = adapter.load(data)
     except dialect.HooksFileError:
         return None
-    items = sorted(dialect.kit_items(doc), key=canonical_bytes)
+    items = sorted(adapter.kit_items(doc), key=canonical_bytes)
     return hashlib.sha256(canonical_bytes(items)).hexdigest()
 
 
+def hooks_digest(data: bytes) -> str | None:
+    """SHA-256 of the canonical kit entries of the default hooks file; None when invalid."""
+    return hooks_digest_for(HOOKS_REL, data)
+
+
 def digest_for(rel: str, data: bytes) -> str | None:
-    if rel == HOOKS_REL:
-        return hooks_digest(data)
+    if rel in _HOOKS_BY_REL:
+        return hooks_digest_for(rel, data)
     return digest_bytes(data)
 
 
@@ -89,7 +102,7 @@ def _resolve_verify_layout(root: Path, baseline_path: Path | None) -> config.Lay
 
 
 def is_monitored_path(rel: str, *, layout: config.Layout | None = None) -> bool:
-    if HOOKS_REL and rel == HOOKS_REL:
+    if rel in _HOOKS_BY_REL:
         return True
     layouts = (layout,) if layout is not None else (config.SOURCE_LAYOUT, config.DOTDIR_LAYOUT)
     for candidate in layouts:
@@ -110,9 +123,8 @@ def collect_blobs(
     _, core_rel, runtime_rel = layout_paths(root, layout=layout)
     blobs: dict[str, bytes] = {}
     root_resolved = root.resolve()
-    candidates: list[tuple[str, Path]] = [(core_rel, root / core_rel)]
-    if HOOKS_REL:
-        candidates.insert(0, (HOOKS_REL, root / HOOKS_REL))
+    candidates: list[tuple[str, Path]] = [(rel, root / rel) for rel in _HOOKS_BY_REL]
+    candidates.append((core_rel, root / core_rel))
     scripts_dir = root / runtime_rel
     if scripts_dir.is_dir():
         for py_file in sorted(scripts_dir.rglob("*.py"), key=lambda p: p.as_posix()):
@@ -180,8 +192,11 @@ def write_baseline(
     active = config.detect_layout(root) if layout is None else layout
     baseline_rel, core_rel, runtime_rel = layout_paths(root, layout=active)
     blobs = collect_blobs(root, layout=active)
-    required = (HOOKS_REL, core_rel) if HOOKS_REL else (core_rel,)
-    missing = [rel for rel in required if rel not in blobs]
+    missing: list[str] = []
+    if not any(rel in blobs for rel in _HOOKS_BY_REL):
+        missing.append(" or ".join(_HOOKS_BY_REL))
+    if core_rel not in blobs:
+        missing.append(core_rel)
     if missing:
         raise ValueError(f"cannot generate baseline without {', '.join(missing)}")
     if not any(rel.startswith(f"{runtime_rel}/") for rel in blobs):
@@ -196,7 +211,7 @@ def write_baseline(
 
 def should_enforce_in_repo(root: Path = REPO_ROOT) -> bool:
     """True when `root` hosts an installed harness (or already has a tamper baseline)."""
-    if HOOKS_REL and (root / HOOKS_REL).exists():
+    if any((root / rel).exists() for rel in _HOOKS_BY_REL):
         return True
     return any(
         (root / lay.baseline_rel).exists() or (root / lay.runtime_rel).is_dir()

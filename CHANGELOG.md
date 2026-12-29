@@ -4,6 +4,24 @@ Todas as mudanças notáveis neste projeto são documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [0.26.0] - 2026-12-29
+
+### Adicionado
+
+- **Repositório único multi-provedor — Claude Code + Claude Code ([ADR-0075](docs/adr/0075-unified-multi-provider-repo.md)):** promove Claude Code e Claude Code a provedores de primeira classe no mesmo repositório `ai-harness`, compartilhando um único `.harness/` no consumidor (`runtime/`, `core.toml`, `config.toml`, `baseline.json`, `catalog.toml`, `mcp-catalog.toml`, `packs/`) e um único `CLAUDE.md` neutro (importado por `CLAUDE.md` via `@CLAUDE.md`).
+- **Registro extensível `DialectAdapter` em `scripts/harness/dialect.py` e `[project].providers` em `scripts/harness/config.py`:** centraliza contratos de hooks, regras, subagentes e tiers semânticos (`fast`/`balanced`/`frontier` -> `haiku`/`sonnet`/`inherit` em `claude` e `haiku`/`sonnet`/`inherit` em `claude`), `guidance_set` anti-traversal/symlink/junction para `CLAUDE.md` e suporte a `--agent claude|claude|all|auto` em `scripts/harness/init.py` (com `--sync-config` e padrão retrocompatível `["claude"]`), sem editar `scripts/harness/cli.py` ([ADR-0009](docs/adr/0009-lock-the-bootstrap-root.md)).
+- **Pacote Python `stdlib-only` (`src/ai_harness/`) e CLI `ai-harness` para `uvx` / PyPI:** adiciona backend PEP 517/660 in-tree (`requires = []`, `build-backend = "ai_harness._build_backend"`, `backend-path = ["src"]`) com bundle `_kit/`, `build_wheel`, `build_sdist`, `build_editable` e ponto de entrada `ai-harness` (`init`, `verify`, `doctor`, `catalog`, `recommend`) sem novas dependências externas.
+
+### Alterado
+
+- **Runtime dual-provider *fail-closed* (`payload.py`, `hook.py`, `guards.py`, `research_guard.py`):** normaliza payloads `claude` e `claude` no mesmo `Event`, envolve `PreToolUse` em `try/except BaseException` devolvendo negação explícita do provedor alvo (`claude`: código `0` + JSON `deny`; `claude`: código `2` + `stderr`), inclui `"Write"` em `FULL_WRITE_TOOLS`, protege `~/.claude/`, `$CLAUDE_CONFIG_DIR`, `.mcp.json`, `.claude/settings*.json`, `.claude/rules/{core,packs}/` e `.claude/{.mcp.json,mcp.json,mcp_config.json}`, e adiciona suporte nativo a `--agent claude` em `harness/packs/research-guard/scripts/research_guard.py`.
+- **Sensores multi-provedor (`check_tamper.py`, `check_structure.py`, `doctor.py`) e `tools/install.py`:** audita todos os provedores ativos (`.claude/` e/ou `.claude/`, `CLAUDE.md` e/ou `CLAUDE.md`), calcula hashes canônicos de ambos os arquivos de hooks em `check_tamper.py`, permite menção textual documentada a `.claude` mantendo `PLUGIN_FORBIDDEN_DIRS` e `PRIVATE_TOKEN_HASHES` em `check_structure.py`, e faz `tools/install.py --agent` (alias `--dialect`) delegar diretamente a `scripts/harness/init.py`.
+- **Documentação, skills e bump sincronizado para `0.26.0`:** atualiza `README.md` (incluindo nota sobre sincronia das `4` regras `project-owned` em `--agent all`), `INSTALL_WITH_AGENT.md`, skills acopladas e o bump SemVer MINOR em `pyproject.toml`, `uv.lock`, `src/ai_harness/__init__.py`, `plugin/plugin.json`, `scripts/harness/doctor.py` (`KIT_VERSION`), `tools/_claude_templates.py` (`ROOT_PLUGIN_JSON` e `PLUGIN_MANIFEST_JSON`), `tests/harness/test_version_sync.py`, `tests/harness/test_packaging_cli.py`, `tests/harness/test_doctor.py` e `CHANGELOG.md`, e refresh autorizado de `harness/baseline.json` para os `10` módulos protegidos documentados na `ADR-0075` ([ADR-0014](docs/adr/0014-tamper-detection-baseline.md)).
+
+### Descontinuado
+
+- **Onda 1 de depreciação do espelho `ai-harness-claude` ([ADR-0075](docs/adr/0075-unified-multi-provider-repo.md)):** `tools/export_claude.py`, `tools/claude_dialect.py`, `tools/_claude_templates.py` e `.github/workflows/sync-mirrors.yml` permanecem operacionais nesta release (`0` edições em `.github/workflows/*`), mas estão formalmente depreciados em favor de `ai-harness` com `--agent claude` ou `--agent all`. A remoção e o arquivamento do espelho ocorrerão na Onda 2, após migração dos consumidores e autorização explícita do mantenedor humano.
+
 ## [0.25.0] - 2026-12-28
 
 ### Adicionado

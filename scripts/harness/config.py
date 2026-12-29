@@ -19,6 +19,7 @@ CORE_RELATIVE = Path("harness") / "core.toml"
 CORE_KEYS = frozenset({"controls", "gates"})
 DEFAULT_TIMEOUT = 600
 GROUPS = ("core", "harness", "stack")
+SUPPORTED_PROVIDERS: tuple[str, ...] = ("claude",)
 SUPPORTED_PACKS = frozenset(
     {
         "python",
@@ -70,7 +71,7 @@ TOP_LEVEL_KEYS = frozenset(
         "gardening",
     }
 )
-PROJECT_KEYS = frozenset({"name", "profile"})
+PROJECT_KEYS = frozenset({"name", "profile", "providers"})
 PACKS_KEYS = frozenset({"enabled"})
 SKILLS_KEYS = frozenset({"enabled"})
 AGENTS_KEYS = frozenset({"allow_override"})
@@ -422,6 +423,7 @@ class HarnessConfig:
     ecosystem: EcosystemSettings = EcosystemSettings()
     audit: AuditSettings = AuditSettings()
     gardening: GardeningSettings = GardeningSettings()
+    providers: tuple[str, ...] = ("claude",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -688,6 +690,29 @@ def _parse_profile(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value not in VALID_PROFILES:
         raise ConfigError("project.profile must be 1, 2 or 3")
     return value
+
+
+def _parse_providers(value: object) -> tuple[str, ...]:
+    if value is None:
+        return ("claude",)
+    if not isinstance(value, list):
+        raise ConfigError("project.providers must be a non-empty list of strings")
+    raw_items = cast(list[object], value)
+    if not raw_items:
+        raise ConfigError("project.providers must be a non-empty list of strings")
+    seen: list[str] = []
+    for item in raw_items:
+        if not isinstance(item, str) or not item.strip():
+            raise ConfigError("project.providers must be a non-empty list of strings")
+        if item not in SUPPORTED_PROVIDERS:
+            raise ConfigError(
+                f"project.providers: unsupported provider `{item}` "
+                f"(supported: {', '.join(SUPPORTED_PROVIDERS)})"
+            )
+        if item in seen:
+            raise ConfigError(f"project.providers: duplicate provider `{item}`")
+        seen.append(item)
+    return tuple(seen)
 
 
 def _parse_scan(value: object, where: str) -> ScanSettings:
@@ -1139,6 +1164,7 @@ def parse(data: dict[str, object], *, config_label: str = "harness.toml") -> Har
     return HarnessConfig(
         project_name=_str(project.get("name", "unnamed-project"), "project.name"),
         profile=_parse_profile(project.get("profile")),
+        providers=_parse_providers(project.get("providers")),
         packs=_parse_packs(data.get("packs", {})),
         skills=_parse_skills(data.get("skills", {})),
         exempt_paths=_str_list(

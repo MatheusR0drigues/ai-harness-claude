@@ -32,6 +32,7 @@ Se qualquer item falhar, promova imediatamente para `../spec-driven/SKILL.md` (T
 
 3. **Implementação delegada com Roteamento de Modelos:**
    - Para tarefa simples e bem delimitada, invoque o subagente `implementer` com `model: sonnet`, passando o **caminho absoluto da worktree/workspace** (obrigatório em `Read`/`Edit`/`Write`), o mini-plano e os trechos necessários (*Observation Masking*). Oriente que `saída direta` aceita apenas o `conversationId` UUID exato do coordenador (nunca `"parent"` nem UUID inventado), ou retorno completo na saída final do turno quando o runtime entrega automaticamente ao pai.
+   - **Tiers semânticos por provedor:** `fast` -> `haiku` / `haiku`; `balanced` -> `sonnet` / `sonnet`; `frontier` -> `inherit`.
    - Se o `verify --fast` ou teste unitário falhar na 1ª tentativa, escale a próxima tentativa para `model: inherit` (modelo principal).
    - Se falhar 2 vezes consecutivas pela mesma causa, pare pelo ciclo Anti-Loop e reavalie a abordagem com o usuário.
 

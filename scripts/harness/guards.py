@@ -271,6 +271,7 @@ _WINDOWS_SYNTAX_VERBS = (
 # folder, the baseline folder and the runtime folders (see `_protected_parent`).
 _PRIVILEGED_PARENTS = (
     ".",
+    ".agents",
     ".claude",
     ".claude/rules",
     ".claude/rules/core",
@@ -1943,13 +1944,23 @@ _HOME_CLAUDE_RE = re.compile(
     r"/\.claude(?:/|$)",
     re.IGNORECASE,
 )
+_CLAUDE_CONFIG_DIR_RE = re.compile(
+    r"^(?:\$\{(?:env:)?CLAUDE_CONFIG_DIR\}|\$(?:env:)?CLAUDE_CONFIG_DIR|%CLAUDE_CONFIG_DIR%)"
+    r"(?:/|$)",
+    re.IGNORECASE,
+)
 _CLAUDE_OPERATIONAL_DIRS = frozenset({"projects", "plans", "worktrees", "todos", "tasks"})
 
 
 def _is_claude_operational_subpath(subpath: str) -> bool:
     if not subpath:
         return False
-    first = subpath.split("/", 1)[0].lower()
+    normalized_raw = subpath.replace("\\", "/")
+    parts = [part for part in normalized_raw.split("/") if part]
+    if not parts or ".." in parts:
+        return False
+    normalized = posixpath.normpath(normalized_raw).lstrip("/")
+    first = normalized.split("/", 1)[0].lower()
     return first in _CLAUDE_OPERATIONAL_DIRS
 
 
@@ -1963,6 +1974,16 @@ def _is_in_claude_worktree(lower_path: str) -> bool:
 
 
 def _expand_home_vars(path_text: str) -> str:
+    slashed = path_text.replace("\\", "/")
+    cfg_dir = _ENV.get("CLAUDE_CONFIG_DIR", "").strip()
+    if cfg_dir:
+        cfg_match = _CLAUDE_CONFIG_DIR_RE.match(slashed)
+        if cfg_match:
+            tail = slashed[cfg_match.end() :]
+            slashed = cfg_dir.replace("\\", "/").rstrip("/") + (
+                ("/" + tail.lstrip("/")) if tail else ""
+            )
+
     def _lookup_home(var_name: str) -> str:
         if var_name.upper().endswith("USERPROFILE"):
             raw_home = (
@@ -1978,7 +1999,7 @@ def _expand_home_vars(path_text: str) -> str:
         lambda match: _lookup_home(
             match.group("brace") or match.group("dollar") or match.group("pct") or "HOME"
         ),
-        path_text.replace("\\", "/"),
+        slashed,
     )
     if expanded.startswith("~/") or expanded == "~":
         home_tilde = (
@@ -1990,19 +2011,20 @@ def _expand_home_vars(path_text: str) -> str:
     return expanded
 
 
-def _home_claude_dirs() -> tuple[str, ...]:
+def _claude_config_dirs() -> tuple[str, ...]:
     candidates: list[str] = []
-    for raw in (
-        str(Path.home()),
-        _ENV.get("HOME", ""),
-        _ENV.get("USERPROFILE", ""),
-    ):
-        if not raw:
-            continue
+    raw_dirs: list[str] = []
+    for raw in (str(Path.home()), _ENV.get("HOME", ""), _ENV.get("USERPROFILE", "")):
+        if raw:
+            raw_dirs.append(raw.replace("\\", "/").rstrip("/") + "/.claude")
+    cfg_dir = _ENV.get("CLAUDE_CONFIG_DIR", "").strip()
+    if cfg_dir:
+        raw_dirs.append(cfg_dir)
+    for raw_dir in raw_dirs:
         try:
-            resolved = (Path(raw) / ".claude").expanduser().resolve().as_posix()
+            resolved = Path(raw_dir).expanduser().resolve().as_posix()
         except OSError:
-            resolved = raw.replace("\\", "/").rstrip("/") + "/.claude"
+            resolved = raw_dir.replace("\\", "/").rstrip("/")
         normed = _norm_case(_norm_win_segments(resolved))
         if normed not in candidates:
             candidates.append(normed)
@@ -2015,6 +2037,11 @@ def _is_privileged_target(raw_path: str, cwd: str, root: Path) -> str | None:
     if not cleaned:
         return None
     slashed = _strip_win32_device_prefix(cleaned.replace("\\", "/"))
+    cfg_match = _CLAUDE_CONFIG_DIR_RE.match(slashed)
+    if cfg_match:
+        subpath = slashed[cfg_match.end() :].lstrip("/")
+        if not _is_claude_operational_subpath(subpath):
+            return "global"
     home_match = _HOME_CLAUDE_RE.match(slashed)
     if home_match:
         subpath = slashed[home_match.end() :].lstrip("/")
@@ -2030,10 +2057,15 @@ def _is_privileged_target(raw_path: str, cwd: str, root: Path) -> str | None:
     except OSError:
         resolved_posix = posix
 
+    home_config = _norm_case((Path.home() / ".gemini" / "config").resolve().as_posix())
     resolved_key = _norm_case(_norm_win_segments(resolved_posix))
-    for home_claude in _home_claude_dirs():
-        if resolved_key == home_claude or resolved_key.startswith(home_claude + "/"):
-            subpath = resolved_key[len(home_claude) :].lstrip("/")
+    if resolved_key == home_config or resolved_key.startswith(home_config + "/"):
+        return "global"
+    if "/.gemini/config/" in posix or posix.endswith("/.gemini/config"):
+        return "global"
+    for claude_dir in _claude_config_dirs():
+        if resolved_key == claude_dir or resolved_key.startswith(claude_dir + "/"):
+            subpath = resolved_key[len(claude_dir) :].lstrip("/")
             if not _is_claude_operational_subpath(subpath):
                 return "global"
 
@@ -2041,13 +2073,13 @@ def _is_privileged_target(raw_path: str, cwd: str, root: Path) -> str | None:
     target = _norm_win_segments(rel or resolved_posix)
     lower = target.lower()
 
+    if lower == (".agents" + "/hooks.json") or lower.endswith("/.agents" + "/hooks.json"):
+        return "hook"
     if (
-        lower in (".claude/settings.json", ".claude/settings.local.json")
+        lower in (".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json")
         or lower.endswith("/.claude/settings.json")
         or lower.endswith("/.claude/settings.local.json")
     ):
-        return "hook"
-    if tuple(lower.split("/")[-2:]) in ((".agents", "hooks.json"), (".codex", "hooks.json")):
         return "hook"
     if fnmatch.fnmatch(lower, ".kiro/hooks/*.json"):
         return "hook"
@@ -2075,7 +2107,7 @@ def _is_privileged_target(raw_path: str, cwd: str, root: Path) -> str | None:
     ):
         return "rules"
     name = lower.rsplit("/", 1)[-1]
-    if name.endswith(".json") and "mcp" in name:
+    if name.endswith(".json") and "mcp" in name:  # .mcp.json, mcp_config.json, settings/mcp.json
         return "MCP"
     if (
         rel is None
@@ -2118,7 +2150,7 @@ def privileged_config(event: Event, root: Path = REPO_ROOT) -> str | None:
                     "baseline": "harness tamper baseline (`baseline.json`)",
                     "packs": "harness pack manifest/scripts (`.harness/packs/`)",
                     "rules": "kit-owned rules (`.claude/rules/{core,packs}/`)",
-                    "global": "global Claude configuration (`~/.claude/`)",
+                    "global": ("global configuration (`~/.claude/`, `$CLAUDE_CONFIG_DIR`)"),
                 }[category]
                 return (
                     f"modifying {label} (`{path}`) requires the human directly "
@@ -2512,7 +2544,11 @@ def _lexical_abs(token: str, cwd: str, root: Path) -> str:
 def _privileged_folders(root: Path) -> tuple[str, ...]:
     base = _norm_case(root.resolve().as_posix())
     folders = tuple(_norm_case(posixpath.normpath(f"{base}/{p}")) for p in _PRIVILEGED_PARENTS)
-    return (*folders, *_home_claude_dirs())
+    return (
+        *folders,
+        _norm_case((Path.home() / ".gemini" / "config").resolve().as_posix()),
+        *_claude_config_dirs(),
+    )
 
 
 def _protected_folders(root: Path) -> tuple[str, ...]:
@@ -2669,6 +2705,13 @@ def _is_recursive_transfer(verb: str, args: Sequence[str]) -> bool:
 def _guarded_files_under(root: Path, folders: Sequence[str]) -> tuple[str, ...]:
     base = _norm_case(root.resolve().as_posix())
     candidates: list[str] = []
+    if base in folders:
+        candidates.append(f"{base}/.mcp.json")
+    if f"{base}/.agents" in folders:
+        candidates.extend(
+            f"{base}/.agents/{name}"
+            for name in ("hooks.json", ".mcp.json", "mcp.json", "mcp_config.json")
+        )
     if f"{base}/.claude" in folders:
         candidates.extend(
             f"{base}/.claude/{name}"
@@ -2755,7 +2798,8 @@ def _protected_parent(
     base = _norm_case(root.resolve().as_posix()).rstrip("/")
     guarded = _guarded_basenames()
     guarded_abs = _guarded_files_under(root, folders)
-    home_cfgs = _home_claude_dirs()
+    home_cfg = _norm_case((Path.home() / ".gemini" / "config").resolve().as_posix())
+    claude_cfgs = _claude_config_dirs()
     if verb == "find":
         if not any(a in _FIND_ACTIONS for a in args):
             return None
@@ -2783,15 +2827,16 @@ def _protected_parent(
                     and not _is_claude_operational_subpath(target[len(hc) + 1 :])
                 )
             )
-            for hc in home_cfgs
+            for hc in claude_cfgs
         ):
             return tok
-        if (
-            _has_glob(target)
-            and any(fnmatch.fnmatchcase(g, target) for g in guarded_abs)
-            and _filter_hits_protected(target, filters, filter_basenames, base)
-        ):
-            return tok
+        if _has_glob(target):
+            if any(fnmatch.fnmatchcase(g, target) for g in guarded_abs) and _filter_hits_protected(
+                target, filters, filter_basenames, base
+            ):
+                return tok
+            if home_cfg in folders and target.startswith(home_cfg + "/"):
+                return tok
     brings_guarded = False
     if destinations:
         if verb == "robocopy" or _is_recursive_transfer(verb, args):

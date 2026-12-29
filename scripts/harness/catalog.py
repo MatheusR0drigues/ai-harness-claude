@@ -29,6 +29,7 @@ IGNORED_DIRS = frozenset(
     {
         "__pycache__",
         ".git",
+        ".harness",
         ".venv",
         "venv",
         "node_modules",

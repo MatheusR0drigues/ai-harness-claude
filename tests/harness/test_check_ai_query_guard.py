@@ -530,7 +530,7 @@ def test_sql_prompt_string_literals_cannot_bypass_guards() -> None:
 
 
 def test_symlink_escaping_root_is_ignored_without_leaking_path(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -538,7 +538,22 @@ def test_symlink_escaping_root_is_ignored_without_leaking_path(
     outside.write_text("SELECT ai_query('ep', body) FROM tbl;\n", encoding="utf-8")
 
     link = repo / "escape.sql"
-    link.symlink_to(Path("../outside.sql"))
+    try:
+        link.symlink_to(Path("../outside.sql"))
+    except OSError:
+        link.write_text("SELECT ai_query('ep', body) FROM tbl;\n", encoding="utf-8")
+        orig_is_symlink = Path.is_symlink
+        orig_resolve = Path.resolve
+        outside_resolved = orig_resolve(outside)
+
+        def fake_is_symlink(self: Path) -> bool:
+            return self == link or orig_is_symlink(self)
+
+        def fake_resolve(self: Path, strict: bool = False) -> Path:
+            return outside_resolved if self == link else orig_resolve(self, strict=strict)
+
+        monkeypatch.setattr(Path, "is_symlink", fake_is_symlink)
+        monkeypatch.setattr(Path, "resolve", fake_resolve)
 
     code_walk = check_ai_query_guard.main([], root=repo)
     out_walk = capsys.readouterr().out

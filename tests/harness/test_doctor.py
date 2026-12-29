@@ -47,7 +47,7 @@ def only_uv(name: str) -> str | None:
     return "C:/tools/uv.exe" if name == "uv" else None
 
 
-def write_repo(root: Path, project: str = "", hooks: str = "{}") -> Path:
+def write_repo(root: Path, project: str = "", hooks: str = '{"hooks": {}}') -> Path:
     """A repository with harness/core.toml, harness.toml, .claude/settings.json and .venv."""
     write_core(root)
     (root / ".venv").mkdir()
@@ -165,9 +165,12 @@ def test_hooks_file_is_checked(tmp_path: Path) -> None:
     )
     hooks.write_text("[]", encoding="utf-8")
     assert not doctor.check_hooks_file(tmp_path).ok
-    hooks.write_text(json.dumps({"a": {}, "b": {}}), encoding="utf-8")
+    hooks.write_text(
+        json.dumps({"hooks": {"PreToolUse": [], "PostToolUse": []}}),
+        encoding="utf-8",
+    )
     assert doctor.check_hooks_file(tmp_path) == doctor.Check(
-        "hooks", True, ".claude/settings.json parses (2 group(s))"
+        "hooks", True, ".claude/settings.json parses (2 event(s))"
     )
 
 
@@ -427,9 +430,9 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
     monkeypatch.setenv("HOME", str(empty_home))
     monkeypatch.setenv("USERPROFILE", str(empty_home))
 
-    assert doctor.KIT_VERSION == "0.25.0"
+    assert doctor.KIT_VERSION == "0.26.0"
     assert doctor.check_version() == doctor.Check(
-        "kit-version", True, "ai-harness 0.25.0 (standalone)"
+        "kit-version", True, "ai-harness 0.26.0 (standalone)"
     )
 
     repo = tmp_path / "repo"
@@ -440,8 +443,8 @@ def test_doctor_reports_version_0_6_0_and_exits_zero(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "0.25.0" in out
-    assert "[PASS] kit-version: ai-harness 0.25.0 (standalone)" in out
+    assert "0.26.0" in out
+    assert "[PASS] kit-version: ai-harness 0.26.0 (standalone)" in out
     assert "[PASS] core-bundle:" in out
     assert out.splitlines()[-1] == "DOCTOR PASSED"
 
@@ -574,7 +577,7 @@ def test_doctor_ecosystem_check_conditional_and_sha256_lf_verified(tmp_path: Pat
         assert "symlink" in sym_checks["ecosystem"].detail
 
 
-def _write_dotdir_repo(root: Path, project: str = "", hooks: str = "{}") -> Path:
+def _write_dotdir_repo(root: Path, project: str = "", hooks: str = '{"hooks": {}}') -> Path:
     (root / ".harness").mkdir(parents=True, exist_ok=True)
     (root / ".harness" / "core.toml").write_text("", encoding="utf-8")
     (root / ".venv").mkdir(exist_ok=True)
@@ -761,3 +764,46 @@ def test_doctor_check_ecosystem_validates_spec_lock(
         anchor_check = doctor.check_ecosystem(repo, cfg)
         assert anchor_check.ok is False
         assert "anchor_ref" in anchor_check.detail.lower()
+
+
+def test_doctor_claude_single_provider_detects_missing_hooks_and_core_bundle(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "claude-broken"
+    target.mkdir()
+    assert init.main(["--target", str(target), "--agent", "claude", "--profile", "1"]) == 0
+
+    (target / ".claude" / "settings.json").unlink()
+    (target / ".claude" / "rules" / "core" / "security.md").unlink()
+
+    checks = by_name(doctor.run_checks(runner=FakeRunner(), which=only_uv, root=target))
+    assert not checks["hooks"].ok
+    assert ".claude/settings.json" in checks["hooks"].detail
+    assert not checks["core-bundle"].ok
+    assert ".claude/rules/core/security.md" in checks["core-bundle"].detail
+
+
+def test_doctor_all_providers_checks_pack_items_in_both_trees(tmp_path: Path) -> None:
+    target = tmp_path / "mixed-pack"
+    target.mkdir()
+    assert (
+        init.main(
+            [
+                "--target",
+                str(target),
+                "--agent",
+                "all",
+                "--profile",
+                "1",
+                "--packs",
+                "data-engineering",
+            ]
+        )
+        == 0
+    )
+    assert all(c.ok for c in doctor.run_checks(runner=FakeRunner(), which=only_uv, root=target))
+
+    (target / ".claude" / "skills" / "medallion-lakeflow" / "SKILL.md").unlink()
+    checks = by_name(doctor.run_checks(runner=FakeRunner(), which=only_uv, root=target))
+    assert not checks["pack:data-engineering"].ok
+    assert ".claude/skills/medallion-lakeflow/SKILL.md" in checks["pack:data-engineering"].detail

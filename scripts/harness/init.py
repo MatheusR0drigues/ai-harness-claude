@@ -8,12 +8,12 @@
 Run it from the ai-harness source repository (or point `--target` at the project). It writes:
   kit-owned      .harness/runtime/*.py (excluding init.py and catalog.py),
                  .harness/core.toml, .harness/baseline.json, .harness/catalog.toml,
-                 .claude/rules/core/{security,ai-security,behavior,testing}.md,
-                 .claude/agents/<agent>.md, .claude/skills/<skill>/**,
-                 .harness/packs/<pack>/** (without rules/) and pack assets under .claude/
+                 .agents/rules/{security,ai-security,behavior,testing}.md,
+                 .agents/agents/<agent>.md, .agents/skills/<skill>/**,
+                 .harness/packs/<pack>/** (without rules/) and pack assets under .agents/
   merged         .claude/settings.json (kit entries only; third-party entries are kept)
   project-owned  CLAUDE.md, .harness/config.toml,
-                 .claude/rules/project/{anti-patterns,product,structure,tech}.md,
+                 .agents/rules/{anti-patterns,product,structure,tech}.md,
                  docs/adr/0000-template.md (profile != 1), docs/links.txt (research-guard only)
 
 Project-owned files are created once and never overwritten (not even with `--force`), so a
@@ -37,6 +37,7 @@ Exit code: 0 when the plan was applied (or is applicable, with `--dry-run`), 1 o
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -83,14 +84,20 @@ CORE_SKILLS = (
 HOOKS_TEMPLATE = "settings.claude.json"
 HARNESS_TEMPLATE = "harness.toml"
 ADR_TEMPLATE = "docs/adr/0000-template.md"
+CLAUDE_MD_CONTENT = b"@CLAUDE.md\n"
 PROJECT_TEMPLATES = (
     ("CLAUDE.md", "CLAUDE.md"),
+    (".claude/rules/anti-patterns.md", "anti-patterns.md"),
+    (".claude/rules/product.md", "product.md"),
+    (".claude/rules/structure.md", "structure.md"),
+    (".claude/rules/tech.md", "tech.md"),
+)
+CLAUDE_PROJECT_TEMPLATES = (
     (".claude/rules/project/anti-patterns.md", "anti-patterns.md"),
     (".claude/rules/project/product.md", "product.md"),
     (".claude/rules/project/structure.md", "structure.md"),
     (".claude/rules/project/tech.md", "tech.md"),
 )
-_CLAUDE_PROJECT_RULE_NAMES = frozenset(f"{name}.md" for name in config.INIT_TEMPLATE_NAMES)
 # Project-owned seeds a pack needs in the target, as (destination, harness/templates/ file).
 PACK_PROJECT_TEMPLATES: dict[str, tuple[tuple[str, str], ...]] = {
     "research-guard": (("docs/links.txt", "links.txt"),),
@@ -100,7 +107,7 @@ SKIPPED_SUFFIXES = frozenset({".pyc", ".pyo"})
 PROJECT_NAME_PLACEHOLDER = re.compile(r'(?m)^name = "projeto-sem-nome"$')
 PACKS_PLACEHOLDER = re.compile(r"(?m)^enabled = \[\]$")
 USAGE = (
-    "usage: cli.py init [--target PATH] [--profile 1|2|3] "
+    "usage: cli.py init [--target PATH] [--agent antigravity|claude|all|auto] [--profile 1|2|3] "
     "[--packs python,node,web-ui,web-bff,research-guard,data-engineering,databricks,"
     "data-contracts,api-contracts,bi-pbip,terraform,azure-cloud,ai-engineering,github,"
     "chatbot-agents,release-craft] "
@@ -142,6 +149,8 @@ class Options:
     packs_explicit: bool = False
     profile_explicit: bool = False
     skills_explicit: bool = False
+    agent: str = "claude"
+    agent_explicit: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,15 +185,25 @@ def parse_args(argv: Sequence[str], cwd: Path) -> Options:
     target = cwd
     packs: tuple[str, ...] = ()
     dry_run = force = sync_config = show_catalog = recommend = as_json = False
-    packs_explicit = profile_explicit = skills_explicit = False
+    packs_explicit = profile_explicit = skills_explicit = agent_explicit = False
     profile: int | None = None
+    agent = "claude"
     skills: tuple[str, ...] = ()
     exclude_skills: tuple[str, ...] = ()
     args = list(argv)
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in ("--target", "--packs", "--profile", "--skills", "--exclude-skills"):
+        if arg.startswith("--agent="):
+            value = arg.split("=", 1)[1]
+            if value not in dialect.PROVIDER_CHOICES:
+                expected = ", ".join(dialect.PROVIDER_CHOICES)
+                raise InitError(f"unsupported --agent `{value}` (expected: {expected})")
+            agent = value
+            agent_explicit = True
+            index += 1
+            continue
+        if arg in ("--target", "--packs", "--profile", "--skills", "--exclude-skills", "--agent"):
             if index + 1 >= len(args) or args[index + 1].startswith("--"):
                 raise InitError(f"{arg} needs a value")
             value = args[index + 1]
@@ -192,6 +211,12 @@ def parse_args(argv: Sequence[str], cwd: Path) -> Options:
             if arg == "--target":
                 candidate = Path(value)
                 target = candidate if candidate.is_absolute() else cwd / candidate
+            elif arg == "--agent":
+                if value not in dialect.PROVIDER_CHOICES:
+                    expected = ", ".join(dialect.PROVIDER_CHOICES)
+                    raise InitError(f"unsupported --agent `{value}` (expected: {expected})")
+                agent = value
+                agent_explicit = True
             elif arg == "--packs":
                 names = [name.strip() for name in value.split(",") if name.strip()]
                 packs = () if names == ["none"] else tuple(dict.fromkeys(names))
@@ -228,6 +253,7 @@ def parse_args(argv: Sequence[str], cwd: Path) -> Options:
         force
         or sync_config
         or dry_run
+        or agent_explicit
         or packs_explicit
         or profile_explicit
         or skills_explicit
@@ -257,6 +283,8 @@ def parse_args(argv: Sequence[str], cwd: Path) -> Options:
         packs_explicit=packs_explicit,
         profile_explicit=profile_explicit,
         skills_explicit=skills_explicit,
+        agent=agent,
+        agent_explicit=agent_explicit,
     )
 
 
@@ -278,12 +306,20 @@ def check_target(source: Path, target: Path) -> Path:
             "refusing to project the kit onto its own source repository (or a folder inside "
             "it); pass `--target <project repository>`"
         )
-    claude = (Path.home() / ".claude").resolve()
-    if resolved == claude or _is_within(resolved, claude):
-        raise InitError("refusing to write under `~/.claude/`: run `cli.py install-global` instead")
     gemini = (Path.home() / ".gemini").resolve()
     if resolved == gemini or _is_within(resolved, gemini):
         raise InitError("refusing to write under `~/.gemini/`")
+    claude = (Path.home() / ".claude").resolve()
+    if resolved == claude or _is_within(resolved, claude):
+        raise InitError("refusing to write under `~/.claude/`: run `cli.py install-global` instead")
+    claude_cfg_env = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    if claude_cfg_env:
+        claude_cfg = Path(claude_cfg_env).expanduser().resolve()
+        if resolved == claude_cfg or _is_within(resolved, claude_cfg):
+            raise InitError(
+                "refusing to write under `$CLAUDE_CONFIG_DIR`: the global Claude Code "
+                "configuration is managed by the human, never by `cli.py init`"
+            )
     return resolved
 
 
@@ -403,6 +439,41 @@ def _read_consumer_asset(path: Path, root: Path, dest: str) -> bytes:
     return _rewrite_consumer_markdown(raw, dest) if dest.endswith(".md") else raw
 
 
+def _transform_claude_rule(raw: bytes, dest: str, *, is_project: bool = False) -> bytes:
+    prepared = (
+        _render_project_template(raw) if is_project else _rewrite_consumer_markdown(raw, dest)
+    )
+    try:
+        text = prepared.decode("utf-8-sig")
+        transformed = dialect.get_dialect("claude").transform_rule(text, dest)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise InitError(f"{dest}: failed to transform rule for Claude Code ({exc})") from exc
+    return transformed.encode("utf-8")
+
+
+def _transform_claude_agent(agent: str, raw: bytes, dest: str) -> bytes:
+    prepared = _rewrite_consumer_markdown(raw, dest)
+    try:
+        text = prepared.decode("utf-8-sig")
+        transformed = dialect.get_dialect("claude").transform_agent(agent, text)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise InitError(f"{dest}: failed to transform agent for Claude Code ({exc})") from exc
+    return transformed.encode("utf-8")
+
+
+def _transform_claude_skill_asset(path: Path, root: Path, dest: str) -> bytes:
+    raw = _read_bytes(path, root)
+    if not dest.endswith(".md"):
+        return raw
+    prepared = _rewrite_consumer_markdown(raw, dest)
+    try:
+        text = prepared.decode("utf-8-sig")
+        transformed = dialect.get_dialect("claude").transform_skill_markdown(text, dest)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise InitError(f"{dest}: failed to transform skill for Claude Code ({exc})") from exc
+    return transformed.encode("utf-8")
+
+
 def _rewrite_core_toml(data: bytes) -> bytes:
     """Rewrite runtime script references in core.toml for `.harness/` and validate TOML."""
     try:
@@ -447,7 +518,9 @@ def _rewrite_pack_toml(data: bytes, pack_name: str) -> bytes:
     return rewritten.encode("utf-8")
 
 
-def kit_files(source: Path) -> Iterator[tuple[str, bytes]]:
+def kit_files(
+    source: Path, *, providers: Sequence[str] = ("claude",)
+) -> Iterator[tuple[str, bytes]]:
     """Kit-owned runtime: .harness/runtime/*.py, .harness/core.toml, catalog, Core Bundle."""
     scripts = sorted((source / KIT_SCRIPTS).glob("*.py"))
     if not scripts:
@@ -471,18 +544,37 @@ def kit_files(source: Path) -> Iterator[tuple[str, bytes]]:
     _ensure_safe_source(plugin_root, source, allow_dir=True)
     if not plugin_root.is_dir():
         raise InitError(f"kit source `{source.as_posix()}` has no plugin/ directory")
-    for rule in CORE_RULES:
-        dest = f".claude/rules/core/{rule}"
-        yield dest, _read_consumer_asset(plugin_root / "rules" / rule, plugin_root, dest)
-    for agent in CORE_AGENTS:
-        dest = f".claude/agents/{agent}.md"
-        yield dest, _read_consumer_asset(plugin_root / "agents" / f"{agent}.md", plugin_root, dest)
-    for skill in CORE_SKILLS:
-        skill_root = plugin_root / "skills" / skill
-        for path in _tree(skill_root, root=plugin_root):
-            relative = path.relative_to(skill_root).as_posix()
-            dest = f".claude/skills/{skill}/{relative}"
-            yield dest, _read_consumer_asset(path, plugin_root, dest)
+    if False:
+        for rule in CORE_RULES:
+            dest = f".claude/rules/{rule}"
+            yield dest, _read_consumer_asset(plugin_root / "rules" / rule, plugin_root, dest)
+        for agent in CORE_AGENTS:
+            dest = f".claude/agents/{agent}.md"
+            yield (
+                dest,
+                _read_consumer_asset(plugin_root / "agents" / f"{agent}.md", plugin_root, dest),
+            )
+        for skill in CORE_SKILLS:
+            skill_root = plugin_root / "skills" / skill
+            for path in _tree(skill_root, root=plugin_root):
+                relative = path.relative_to(skill_root).as_posix()
+                dest = f".claude/skills/{skill}/{relative}"
+                yield dest, _read_consumer_asset(path, plugin_root, dest)
+    if "claude" in providers:
+        for rule in CORE_RULES:
+            dest = f".claude/rules/core/{rule}"
+            raw = _read_bytes(plugin_root / "rules" / rule, plugin_root)
+            yield dest, _transform_claude_rule(raw, dest)
+        for agent in CORE_AGENTS:
+            dest = f".claude/agents/{agent}.md"
+            raw = _read_bytes(plugin_root / "agents" / f"{agent}.md", plugin_root)
+            yield dest, _transform_claude_agent(agent, raw, dest)
+        for skill in CORE_SKILLS:
+            skill_root = plugin_root / "skills" / skill
+            for path in _tree(skill_root, root=plugin_root):
+                relative = path.relative_to(skill_root).as_posix()
+                dest = f".claude/skills/{skill}/{relative}"
+                yield dest, _transform_claude_skill_asset(path, plugin_root, dest)
 
 
 def load_packs(source: Path, names: Sequence[str]) -> tuple[Pack, ...]:
@@ -492,7 +584,9 @@ def load_packs(source: Path, names: Sequence[str]) -> tuple[Pack, ...]:
         raise InitError(f"kit pack is invalid: {exc}") from exc
 
 
-def pack_files(source: Path, pack: Pack) -> Iterator[tuple[str, bytes]]:
+def pack_files(
+    source: Path, pack: Pack, *, providers: Sequence[str] = ("claude",)
+) -> Iterator[tuple[str, bytes]]:
     for path in _tree(pack.root, root=pack.root):
         rel_in_pack = path.relative_to(pack.root).as_posix()
         if rel_in_pack == "rules" or rel_in_pack.startswith("rules/"):
@@ -500,63 +594,90 @@ def pack_files(source: Path, pack: Pack) -> Iterator[tuple[str, bytes]]:
         raw = _read_bytes(path, pack.root)
         data = _rewrite_pack_toml(raw, pack.name) if rel_in_pack == config.PACK_FILE else raw
         yield f"{TARGET_PACKS}/{pack.name}/{rel_in_pack}", data
-    for rule in pack.rules:
-        dest = f".claude/rules/packs/{Path(rule).name}"
-        yield dest, _read_consumer_asset(pack.root / rule, pack.root, dest)
+    if False:
+        for rule in pack.rules:
+            dest = f".claude/rules/{Path(rule).name}"
+            yield dest, _read_consumer_asset(pack.root / rule, pack.root, dest)
+    if "claude" in providers:
+        for rule in pack.rules:
+            dest = f".claude/rules/packs/{Path(rule).name}"
+            yield dest, _transform_claude_rule(_read_bytes(pack.root / rule, pack.root), dest)
     if not (pack.skills or pack.agents):
         return
     plugin_root = source / "plugin"
     _ensure_safe_source(plugin_root, source, allow_dir=True)
     if not plugin_root.is_dir():
         raise InitError(f"kit source `{source.as_posix()}` has no plugin/ directory")
-    for skill in pack.skills:
-        skill_root = plugin_root / "skills" / skill
-        for path in _tree(skill_root, root=plugin_root):
-            relative = path.relative_to(skill_root).as_posix()
-            dest = f".claude/skills/{skill}/{relative}"
-            yield dest, _read_consumer_asset(path, plugin_root, dest)
-    for agent in pack.agents:
-        dest = f".claude/agents/{agent}.md"
-        yield dest, _read_consumer_asset(plugin_root / "agents" / f"{agent}.md", plugin_root, dest)
+    if False:
+        for skill in pack.skills:
+            skill_root = plugin_root / "skills" / skill
+            for path in _tree(skill_root, root=plugin_root):
+                relative = path.relative_to(skill_root).as_posix()
+                dest = f".claude/skills/{skill}/{relative}"
+                yield dest, _read_consumer_asset(path, plugin_root, dest)
+        for agent in pack.agents:
+            dest = f".claude/agents/{agent}.md"
+            yield (
+                dest,
+                _read_consumer_asset(plugin_root / "agents" / f"{agent}.md", plugin_root, dest),
+            )
+    if "claude" in providers:
+        for skill in pack.skills:
+            skill_root = plugin_root / "skills" / skill
+            for path in _tree(skill_root, root=plugin_root):
+                relative = path.relative_to(skill_root).as_posix()
+                dest = f".claude/skills/{skill}/{relative}"
+                yield dest, _transform_claude_skill_asset(path, plugin_root, dest)
+        for agent in pack.agents:
+            dest = f".claude/agents/{agent}.md"
+            raw = _read_bytes(plugin_root / "agents" / f"{agent}.md", plugin_root)
+            yield dest, _transform_claude_agent(agent, raw, dest)
 
 
 def _agent_dir() -> str:
     return Path(PROJECT_TEMPLATES[1][0]).parts[0]
 
 
-def extra_skill_files(source: Path, skills: Sequence[str]) -> Iterator[tuple[str, bytes]]:
+def extra_skill_files(
+    source: Path, skills: Sequence[str], *, providers: Sequence[str] = ("claude",)
+) -> Iterator[tuple[str, bytes]]:
     if not skills:
         return
     plugin_root = source / "plugin"
     _ensure_safe_source(plugin_root, source, allow_dir=True)
     if not plugin_root.is_dir():
         raise InitError(f"kit source `{source.as_posix()}` has no plugin/ directory")
-    agent_dir = _agent_dir()
     for skill in skills:
         skill_root = plugin_root / "skills" / skill
         for path in _tree(skill_root, root=plugin_root):
             relative = path.relative_to(skill_root).as_posix()
-            dest = f"{agent_dir}/skills/{skill}/{relative}"
-            yield dest, _read_consumer_asset(path, plugin_root, dest)
+            if False:
+                dest = f"{_agent_dir()}/skills/{skill}/{relative}"
+                yield dest, _read_consumer_asset(path, plugin_root, dest)
+            if "claude" in providers:
+                dest = f".claude/skills/{skill}/{relative}"
+                yield dest, _transform_claude_skill_asset(path, plugin_root, dest)
 
 
-def render_hooks(source: Path, packs: Sequence[Pack]) -> bytes:
+def render_hooks(source: Path, packs: Sequence[Pack], *, provider: str = "claude") -> bytes:
     """The hooks template rewritten for `.harness/`, plus the hooks of every pack declaring them."""
-    template = _read_bytes(source / TEMPLATES / HOOKS_TEMPLATE)
+    adapter = dialect.get_dialect(provider)
+    template_name = adapter.hooks_template
+    template = _read_bytes(source / TEMPLATES / template_name)
     try:
         loaded: object = json.loads(template.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise InitError(f"{HOOKS_TEMPLATE} template is not valid JSON ({exc})") from exc
+        raise InitError(f"{template_name} template is not valid JSON ({exc})") from exc
     if not isinstance(loaded, dict):
-        raise InitError(f"{HOOKS_TEMPLATE} template must be a JSON object")
-    data = dialect.rewrite_doc_for_layout(cast(dict[str, object], loaded), TARGET_LAYOUT)
+        raise InitError(f"{template_name} template must be a JSON object")
+    data = adapter.rewrite_doc_for_layout(cast(dict[str, object], loaded), TARGET_LAYOUT)
     with_hooks = [pack for pack in packs if pack.hooks]
     if with_hooks:
         try:
-            dialect.add_pack_hooks(data, with_hooks, layout=TARGET_LAYOUT)
+            adapter.add_pack_hooks(data, with_hooks, layout=TARGET_LAYOUT)
         except dialect.HooksFileError as exc:
-            raise InitError(f"{HOOKS_TEMPLATE} template is invalid ({exc})") from exc
-    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+            raise InitError(f"{template_name} template is invalid ({exc})") from exc
+    return adapter.dump(data)
 
 
 def project_name(target: Path) -> str:
@@ -575,8 +696,9 @@ def render_harness_toml(
     *,
     profile: int | None = None,
     skills: Sequence[str] = (),
+    providers: Sequence[str] = ("claude",),
 ) -> bytes:
-    """Fill the project name and the enabled packs into the clean harness.toml template."""
+    """Fill the project name, providers and enabled packs into the clean harness.toml template."""
     # A CRLF checkout hides the `$`-anchored placeholders from the regex (ADR-0021).
     text = _read_bytes(source / TEMPLATES / HARNESS_TEMPLATE).decode("utf-8-sig")
     text = text.replace("\r\n", "\n")
@@ -588,6 +710,7 @@ def render_harness_toml(
     name_block = f"name = {json.dumps(name)}"
     if profile is not None:
         name_block = f"{name_block}\nprofile = {profile}"
+    name_block = f"{name_block}\nproviders = {_toml_array(providers)}"
     text = PROJECT_NAME_PLACEHOLDER.sub(name_block, text, count=1)
     enabled_block = f"enabled = {_toml_array(packs)}"
     if skills:
@@ -662,12 +785,17 @@ def _upsert_section_key(
                 indent = match.group(1)
                 return [*lines[:idx], f"{indent}{assignment}", *lines[span_end + 1 :]]
         insert_at = start + 1
-        if section == "project" and key == "profile":
-            name_re = re.compile(r"^\s*name\s*=")
+        if section == "project" and key in ("profile", "providers"):
+            anchor_re = (
+                re.compile(r"^\s*(?:profile|name)\s*=")
+                if key == "providers"
+                else re.compile(r"^\s*name\s*=")
+            )
             for idx in range(start + 1, end):
-                if name_re.match(lines[idx]) is not None:
+                if anchor_re.match(lines[idx]) is not None:
                     insert_at = idx + 1
-                    break
+                    if key == "profile":
+                        break
         else:
             for idx in range(end - 1, start, -1):
                 stripped = lines[idx].strip()
@@ -698,8 +826,9 @@ def sync_harness_toml(
     profile: int | None,
     packs: Sequence[str],
     skills: Sequence[str],
+    providers: Sequence[str] | None = None,
 ) -> bytes:
-    """Update [project].profile, [packs].enabled and [skills].enabled preserving comments."""
+    """Update [project].profile/providers, [packs].enabled and [skills].enabled."""
     raw_text = existing_bytes.decode("utf-8-sig")
     newline = "\r\n" if "\r\n" in raw_text else "\n"
     normalized = raw_text.replace("\r\n", "\n")
@@ -708,6 +837,10 @@ def sync_harness_toml(
 
     if profile is not None:
         lines = _upsert_section_key(lines, "project", "profile", f"profile = {profile}")
+    if providers is not None:
+        lines = _upsert_section_key(
+            lines, "project", "providers", f"providers = {_toml_array(providers)}"
+        )
     lines = _upsert_section_key(
         lines,
         "packs",
@@ -756,15 +889,32 @@ def project_files(
     *,
     profile: int | None = None,
     skills: Sequence[str] = (),
+    providers: Sequence[str] = ("claude",),
 ) -> Iterator[tuple[str, bytes]]:
-    for destination, template in PROJECT_TEMPLATES:
-        yield destination, _render_project_template(_read_bytes(source / TEMPLATES / template))
+    # Pure Claude mirror projects standalone CLAUDE.md without CLAUDE.md.
+    if False:
+        for destination, template in PROJECT_TEMPLATES:
+            if destination == "CLAUDE.md":
+                continue
+            yield destination, _render_project_template(_read_bytes(source / TEMPLATES / template))
+    if "claude" in providers:
+        for destination, template in CLAUDE_PROJECT_TEMPLATES:
+            raw = _read_bytes(source / TEMPLATES / template)
+            yield destination, _transform_claude_rule(raw, destination, is_project=True)
+        yield "CLAUDE.md", _render_project_template(_read_bytes(source / TEMPLATES / "CLAUDE.md"))
     for pack in packs:
         for destination, template in PACK_PROJECT_TEMPLATES.get(pack, ()):
             yield destination, _read_bytes(source / TEMPLATES / template)
     yield (
         TARGET_CONFIG,
-        render_harness_toml(source, project_name(target), packs, profile=profile, skills=skills),
+        render_harness_toml(
+            source,
+            project_name(target),
+            packs,
+            profile=profile,
+            skills=skills,
+            providers=providers,
+        ),
     )
     if profile != 1:
         yield ADR_TEMPLATE, _read_bytes(source / ADR_TEMPLATE)
@@ -814,6 +964,8 @@ def skip_names(target: Path) -> frozenset[str]:
 
 
 def _status(target: Path, relative: str, data: bytes, *, kit_owned: bool, force: bool) -> str:
+    if _has_symlink_component(target, relative):
+        raise InitError(f"`{relative}` is a symlink; refusing to write")
     path = target / relative
     if not _is_within(path.resolve(), target):
         raise InitError(f"`{relative}` resolves outside the target (symlink?); refusing to write")
@@ -828,35 +980,100 @@ def _status(target: Path, relative: str, data: bytes, *, kit_owned: bool, force:
     return "overwrite" if force else "conflict"
 
 
-def _kit_multiset(doc: dict[str, object]) -> Counter[bytes]:
-    return Counter(check_tamper.canonical_bytes(item) for item in dialect.kit_items(doc))
+def _kit_multiset(doc: dict[str, object], adapter: dialect.DialectAdapter) -> Counter[bytes]:
+    return Counter(check_tamper.canonical_bytes(item) for item in adapter.kit_items(doc))
 
 
-def hooks_action(target: Path, rendered: bytes, force: bool) -> Action:
+def hooks_action(target: Path, rendered: bytes, force: bool, *, provider: str = "claude") -> Action:
     """Merge the kit entries into the hooks file, keeping every third-party entry as is."""
-    relative = dialect.HOOKS_REL
+    adapter = dialect.get_dialect(provider)
+    relative = adapter.hooks_rel
     status = _status(target, relative, rendered, kit_owned=True, force=force)
     if status in ("create", "unchanged"):
         return Action(relative, status, rendered)
     current = (target / relative).read_bytes()
     try:
-        existing = dialect.load(current)
+        existing = adapter.load(current)
     except dialect.HooksFileError as exc:
         raise InitError(str(exc)) from exc
     try:
-        wanted = dialect.load(rendered)
+        wanted = adapter.load(rendered)
     except dialect.HooksFileError as exc:
-        raise InitError(f"{HOOKS_TEMPLATE} template is invalid ({exc})") from exc
+        raise InitError(f"{adapter.hooks_template} template is invalid ({exc})") from exc
     try:
-        found, kit = _kit_multiset(existing), _kit_multiset(wanted)
+        found, kit = _kit_multiset(existing, adapter), _kit_multiset(wanted, adapter)
         if found == kit:
             return Action(relative, "unchanged", current)  # D14: same kit entries, keep formatting
         if not force and not found <= kit:
             return Action(relative, "conflict", rendered)
-        merged = dialect.dump(dialect.insert_kit(dialect.strip_kit(existing), wanted))
+        merged = adapter.dump(adapter.insert_kit(adapter.strip_kit(existing), wanted))
     except dialect.HooksFileError as exc:
         raise InitError(str(exc)) from exc
     return Action(relative, "merge", merged)
+
+
+def _render_target_baseline(kit_map: dict[str, bytes], providers: Sequence[str]) -> bytes:
+    """Render version-2 `.harness/baseline.json` covering all active provider hooks files."""
+    if False:
+        return check_tamper.render_baseline(kit_map, layout=TARGET_LAYOUT)
+    hooks_by_rel = {dialect.get_dialect(p).hooks_rel: p for p in providers}
+    files: dict[str, str] = {}
+    for rel, data in sorted(kit_map.items()):
+        if rel in hooks_by_rel:
+            adapter = dialect.get_dialect(hooks_by_rel[rel])
+            try:
+                doc = adapter.load(data)
+            except dialect.HooksFileError as exc:
+                raise InitError(f"cannot compute baseline for {rel} ({exc})") from exc
+            items = sorted(adapter.kit_items(doc), key=check_tamper.canonical_bytes)
+            digest = hashlib.sha256(check_tamper.canonical_bytes(items)).hexdigest()
+            files[rel] = digest
+        elif check_tamper.is_monitored_path(rel, layout=TARGET_LAYOUT):
+            files[rel] = check_tamper.digest_bytes(data)
+    payload = {"version": check_tamper.BASELINE_VERSION, "files": files}
+    return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _existing_providers(target: Path) -> tuple[str, ...]:
+    path = _safe_target_config(target)
+    if path is None:
+        return ()
+    label = path.relative_to(target).as_posix()
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise InitError(f"{label} is not valid TOML ({exc})") from exc
+    except OSError as exc:
+        raise InitError(f"{label} cannot be read ({exc})") from exc
+    project = data.get("project")
+    if not isinstance(project, dict):
+        return ()
+    raw_providers = cast(dict[str, object], project).get("providers")
+    if raw_providers is None:
+        return ()
+    if not isinstance(raw_providers, list) or not raw_providers:
+        raise InitError(f"{label}: project.providers must be a non-empty list of strings")
+    seen: list[str] = []
+    for item in cast(list[object], raw_providers):
+        if not isinstance(item, str) or item not in config.SUPPORTED_PROVIDERS:
+            supported = ", ".join(config.SUPPORTED_PROVIDERS)
+            raise InitError(
+                f"{label}: project.providers contains unsupported provider `{item}` "
+                f"(supported: {supported})"
+            )
+        if item in seen:
+            raise InitError(f"{label}: project.providers contains duplicate provider `{item}`")
+        seen.append(item)
+    return tuple(seen)
+
+
+def _resolve_providers(target: Path, options: Options) -> tuple[str, ...]:
+    if options.agent_explicit and options.agent != "auto":
+        if options.agent == "all":
+            return ("claude",)
+        return (options.agent,)
+    configured = _existing_providers(target)
+    return dialect.detect_providers(target, configured=configured)
 
 
 def _existing_selection(target: Path) -> tuple[int | None, tuple[str, ...], tuple[str, ...]]:
@@ -1044,6 +1261,9 @@ def _validate_legacy_config_if_present(path: Path, rel_label: str) -> None:
         raise InitError(f"{rel_label} is not valid TOML ({exc})") from exc
 
 
+_CLAUDE_PROJECT_RULE_NAMES = frozenset(f"{name}.md" for name in config.INIT_TEMPLATE_NAMES)
+
+
 _LEGACY_AP_PATHS_RE = re.compile(r"^paths:[ \t]*(.*)$")
 _LEGACY_AP_INLINE_RE = re.compile(
     r"""^\[[ \t]*(["']?)(\./)?"""
@@ -1117,6 +1337,7 @@ def _plan_legacy_migration(
     actions: list[Action],
     options: Options,
     selection: _ResolvedSelection,
+    providers: Sequence[str] = ("claude",),
 ) -> list[Action]:
     resolved_target = target.resolve()
     dotdir_cfg = target / TARGET_CONFIG
@@ -1137,6 +1358,7 @@ def _plan_legacy_migration(
                         profile=selection.profile,
                         packs=selection.packs,
                         skills=selection.config_skills,
+                        providers=providers,
                     )
                     if options.sync_config
                     else legacy_bytes
@@ -1231,29 +1453,40 @@ def _plan_legacy_migration(
 def plan(source: Path, options: Options) -> list[Action]:
     """Every file the projection touches, decided before anything is written."""
     target = check_target(source, options.target)
+    providers = _resolve_providers(target, options)
     names = skip_names(target)
-    skipped = {path for path, _ in PROJECT_TEMPLATES if Path(path).stem in names}
+    skipped: set[str] = set()
+    if False:
+        skipped |= {path for path, _ in PROJECT_TEMPLATES if Path(path).stem in names}
+    if "claude" in providers:
+        skipped |= {path for path, _ in CLAUDE_PROJECT_TEMPLATES if Path(path).stem in names}
+        if "claude" in names:
+            skipped.add("CLAUDE.md")
     selection = _resolve_selection(source, target, options)
     packs = selection.loaded_packs
     entries: dict[str, tuple[bytes, bool]] = {}
     kit_map: dict[str, bytes] = {}
-    raw_kit: list[tuple[str, bytes]] = [*kit_files(source)]
-    skill_prefix = f"{_agent_dir()}/skills/"
+    raw_kit: list[tuple[str, bytes]] = [*kit_files(source, providers=providers)]
+    skill_prefixes = tuple(f"{dialect.get_dialect(p).agent_dir}/skills/" for p in providers)
     for pack in packs:
-        for relative, data in pack_files(source, pack):
-            if selection.exclude_set and relative.startswith(skill_prefix):
+        for relative, data in pack_files(source, pack, providers=providers):
+            if selection.exclude_set and any(relative.startswith(pref) for pref in skill_prefixes):
                 parts = relative.split("/", 3)
                 if len(parts) >= 3 and parts[2] in selection.exclude_set:
                     continue
             raw_kit.append((relative, data))
-    raw_kit.extend(extra_skill_files(source, selection.extra_skills))
-    raw_kit.append((dialect.HOOKS_REL, render_hooks(source, packs)))
+    raw_kit.extend(extra_skill_files(source, selection.extra_skills, providers=providers))
+    hooks_providers: dict[str, str] = {}
+    for provider in providers:
+        adapter = dialect.get_dialect(provider)
+        hooks_providers[adapter.hooks_rel] = provider
+        raw_kit.append((adapter.hooks_rel, render_hooks(source, packs, provider=provider)))
     for relative, data in raw_kit:
         if relative in kit_map and kit_map[relative] != data:
             raise InitError(f"two kit sources want to write `{relative}` with different content")
         kit_map[relative] = data
     # The hooks digest covers only the kit entries, which a merge copies from the rendered file.
-    kit_map[TARGET_BASELINE] = check_tamper.render_baseline(kit_map, layout=TARGET_LAYOUT)
+    kit_map[TARGET_BASELINE] = _render_target_baseline(kit_map, providers)
     for relative, data in kit_map.items():
         entries[relative] = (data, True)
     for relative, data in project_files(
@@ -1262,6 +1495,7 @@ def plan(source: Path, options: Options) -> list[Action]:
         selection.packs,
         profile=selection.profile,
         skills=selection.config_skills,
+        providers=providers,
     ):
         if relative in entries:
             raise InitError(f"`{relative}` is both kit-owned and project-owned")
@@ -1269,8 +1503,8 @@ def plan(source: Path, options: Options) -> list[Action]:
     actions = [
         Action(relative, "skipped", b"")
         if relative in skipped
-        else hooks_action(target, data, options.force)
-        if relative == dialect.HOOKS_REL
+        else hooks_action(target, data, options.force, provider=hooks_providers[relative])
+        if relative in hooks_providers
         else Action(
             relative, _status(target, relative, data, kit_owned=owned, force=options.force), data
         )
@@ -1283,13 +1517,14 @@ def plan(source: Path, options: Options) -> list[Action]:
             profile=selection.profile,
             packs=selection.packs,
             skills=selection.config_skills,
+            providers=providers,
         )
         sync_status = "unchanged" if synced == current else "overwrite"
         actions = [
             Action(TARGET_CONFIG, sync_status, synced) if action.path == TARGET_CONFIG else action
             for action in actions
         ]
-    return _plan_legacy_migration(source, target, actions, options, selection)
+    return _plan_legacy_migration(source, target, actions, options, selection, providers=providers)
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -1551,6 +1786,20 @@ NEXT_STEPS = (
 )
 
 
+def _next_steps_for_actions(actions: Sequence[Action]) -> str:
+    paths = {action.path for action in actions}
+    has_cl = ".claude/settings.json" in paths
+    if has_cl:
+        rules_hint = "`.claude/rules/project/{product,tech,structure}.md`"
+    else:
+        return NEXT_STEPS
+    return (
+        f"Next steps: run `python .harness/runtime/verify.py` in the target, fill "
+        f"{rules_hint} with the `harness-setup` skill and review `git diff --stat` "
+        "before committing."
+    )
+
+
 def main(
     argv: Sequence[str] | None = None,
     source: Path = SOURCE_ROOT,
@@ -1598,7 +1847,7 @@ def main(
         return 1
     written = sum(1 for action in actions if action.status in WRITE_STATUSES)
     print(f"HARNESS INIT DONE: {written} file(s) written")
-    print(NEXT_STEPS)
+    print(_next_steps_for_actions(actions))
     return 0
 
 

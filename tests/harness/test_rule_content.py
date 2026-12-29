@@ -3012,3 +3012,102 @@ def test_2026_harness_principles_and_export_claude_pack_sync() -> None:
     export_text = (ROOT / "INSTALL_WITH_AGENT.md").read_text(encoding="utf-8")
     assert "`16` packs" in export_text
     assert "`52` skills" in export_text
+
+
+def test_multi_provider_skills_document_agent_flag_and_semantic_tiers() -> None:
+    """Requisito 6.1: as 5 skills acopladas documentam --agent e tiers semânticos por provedor."""
+    setup_text = (PLUGIN / "skills" / "harness-setup" / "SKILL.md").read_text(encoding="utf-8")
+    assert (
+        missing_terms(
+            setup_text,
+            (
+                "--agent claude|claude|all|auto",
+                "ai-harness init",
+                "tools/install.py",
+                ".harness/",
+                ".claude/",
+                ".claude/",
+                "CLAUDE.md",
+                "@CLAUDE.md",
+            ),
+        )
+        == []
+    )
+
+    git_flow_text = (PLUGIN / "skills" / "git-worktree-flow" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        missing_terms(
+            git_flow_text,
+            (
+                "Claude Code",
+                "--agent claude|claude|all|auto",
+                "fail-closed",
+            ),
+        )
+        == []
+    )
+
+    eco_text = (PLUGIN / "skills" / "ecosystem-delivery-orchestrator" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        missing_terms(
+            eco_text,
+            (
+                "claude",
+                "claude",
+                "--agent claude|claude|all|auto",
+            ),
+        )
+        == []
+    )
+
+    for rel in (
+        "plugin/skills/spec-driven/SKILL.md",
+        "plugin/skills/spec-fast-track/SKILL.md",
+    ):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert (
+            missing_terms(
+                text,
+                (
+                    "`fast`",
+                    "`balanced`",
+                    "`frontier`",
+                    "`haiku`",
+                    "`haiku`",
+                    "`sonnet`",
+                    "`sonnet`",
+                    "`inherit`",
+                ),
+            )
+            == []
+        ), f"{rel} missing semantic tier mapping terms"
+
+
+def test_consumer_agents_template_is_multi_provider_and_within_budget() -> None:
+    """Requisito 6.2: harness/templates/CLAUDE.md <= 150 linhas, < 24KB, 9 seções e @CLAUDE.md."""
+    raw = AGENTS_TEMPLATE_PATH.read_bytes()
+    assert len(raw) < 24_000, f"harness/templates/CLAUDE.md has {len(raw)} bytes (must be < 24000)"
+    text = raw.decode("utf-8")
+    lines = text.splitlines()
+    assert len(lines) <= AGENTS_TEMPLATE_MAX_LINES, (
+        f"harness/templates/CLAUDE.md has {len(lines)} lines "
+        f"(must be <= {AGENTS_TEMPLATE_MAX_LINES})"
+    )
+    for section in check_structure.REQUIRED_SECTIONS:
+        assert section in text, f"harness/templates/CLAUDE.md missing section `{section}`"
+    assert (
+        missing_terms(
+            text,
+            (
+                "@CLAUDE.md",
+                "CLAUDE.md",
+                "Claude Code",
+                "--agent",
+            ),
+        )
+        == []
+    )

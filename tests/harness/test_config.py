@@ -2178,3 +2178,36 @@ def test_default_prod_exclude_includes_monorepo_test_dirs() -> None:
     """Monorepo subpackage test directories must be excluded from production code."""
     assert "**/tests/**" in config.DEFAULT_PROD_EXCLUDE
     assert "**/test/**" in config.DEFAULT_PROD_EXCLUDE
+
+
+# [project].providers (unified-multi-provider, req 3.1).
+
+
+@pytest.mark.parametrize(
+    "raw_providers",
+    [
+        [],
+        "claude",
+        True,
+        [True],
+        [""],
+        ["cursor"],
+        ["claude", "claude"],
+        ["claude", "unknown"],
+    ],
+    ids=[
+        "empty-list",
+        "bare-string",
+        "bool",
+        "list-with-bool",
+        "empty-string",
+        "unsupported",
+        "duplicate",
+        "mixed-unsupported",
+    ],
+)
+def test_project_providers_rejects_invalid_values(raw_providers: object) -> None:
+    with pytest.raises(ConfigError, match="providers") as excinfo:
+        config.parse({"project": {"name": "demo", "providers": raw_providers}})
+
+    assert "unknown key" not in str(excinfo.value)
